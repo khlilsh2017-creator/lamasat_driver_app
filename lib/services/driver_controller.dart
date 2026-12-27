@@ -1,0 +1,782 @@
+import 'dart:async';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/material.dart';
+import '../models/connection_models.dart';
+import '../models/driver_models.dart';
+import '../utils/financial_utils.dart';
+import 'api_client.dart';
+import 'notification_service.dart';
+import 'offline_cache_service.dart';
+import 'offline_queue_service.dart';
+
+class ActionResult {
+  final bool success;
+  final bool queuedOffline;
+  final String message;
+
+  const ActionResult({
+    required this.success,
+    this.queuedOffline = false,
+    required this.message,
+  });
+}
+
+class DriverController extends ChangeNotifier {
+  final ApiClient apiClient;
+  final OfflineCacheService cache;
+  late final OfflineQueueService queue;
+
+  UserSession? _session;
+  List<DriverOrder> _orders = [];
+  DriverAccount _account = const DriverAccount();
+  List<ReturnRequest> _returnRequests = [];
+  List<WalletModel> _wallets = [];
+  List<CurrencyModel> _currencies = [CurrencyModel.fallbackBase];
+  final Map<String, DriverSummary> _summaries = {};
+  Map<int, Set<String>> _preparedMap = {};
+
+  ThemeMode _themeMode = ThemeMode.system;
+  String _statusFilter = '';
+  String _periodFilter = 'all';
+  bool _isBootstrapping = true;
+  bool _isLoadingOrders = false;
+  bool _isLoadingReturns = false;
+  bool _isLoadingSummary = false;
+  DateTime? _lastCacheSync;
+  String? _lastError;
+
+  final Set<int> _knownOrderIds = {};
+  bool _hasInitialOrderSnapshot = false;
+  Timer? _pollingTimer;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+
+  DriverController({
+    required this.apiClient,
+    required this.cache,
+  }) {
+    queue = OfflineQueueService(apiClient: apiClient);
+    apiClient.addListener(_onChildChanged);
+    queue.addListener(_onChildChanged);
+  }
+
+  void _onChildChanged() => notifyListeners();
+
+  UserSession? get session => _session;
+  bool get isLoggedIn => _session != null && _session!.token.isNotEmpty;
+  bool get isBootstrapping => _isBootstrapping;
+  bool get isLoadingOrders => _isLoadingOrders;
+  bool get isLoadingReturns => _isLoadingReturns;
+  bool get isLoadingSummary => _isLoadingSummary;
+  DateTime? get lastCacheSync => _lastCacheSync;
+  String? get lastError => _lastError;
+
+  ThemeMode get themeMode => _themeMode;
+  String get statusFilter => _statusFilter;
+  String get periodFilter => _periodFilter;
+
+  List<DriverOrder> get allOrders => queue.overlayOnOrders(_orders);
+  DriverAccount get account => _account;
+  List<ReturnRequest> get returnRequests => queue.overlayOnReturns(_returnRequests);
+  List<WalletModel> get wallets => _wallets;
+  List<CurrencyModel> get currencies => _currencies.isEmpty ? [CurrencyModel.fallbackBase] : _currencies;
+
+  CurrencyModel get baseCurrency {
+    for (final c in currencies) {
+      if (c.isBase) return c;
+    }
+    return currencies.first;
+  }
+
+  int get pendingReturnsCount =>
+      returnRequests.where((r) => r.status == 'pending' && !r.hasPendingSync).length;
+
+  int get activePendingOrdersCount =>
+      allOrders.where((o) => FinancialUtils.isActivePendingOrder(o)).length;
+
+  List<DriverOrder> get activePendingOrders =>
+      allOrders.where((o) => FinancialUtils.isActivePendingOrder(o)).toList();
+
+  List<DriverOrder> get filteredOrders {
+    return allOrders.where((order) {
+      if (!_matchesPeriod(order, _periodFilter)) return false;
+      if (!_matchesStatus(order, _statusFilter)) return false;
+      return true;
+    }).toList();
+  }
+
+  DriverSummary? summaryFor(String period) => _summaries[period];
+
+  Future<void> bootstrap() async {
+    _isBootstrapping = true;
+    notifyListeners();
+
+    _themeMode = await cache.loadThemeMode();
+    final filters = await cache.loadFilters();
+    _statusFilter = filters.status;
+    _periodFilter = filters.period;
+    _preparedMap = await cache.loadPreparedMap();
+    _lastCacheSync = await cache.loadLastCacheSync();
+
+    await queue.init();
+    _session = await cache.loadSession();
+
+    if (_session != null) {
+      apiClient.setAuthToken(_session!.token);
+      // Instant offline-first hydration from local cache
+      _orders = await cache.loadOrders();
+      _account = await cache.loadAccount();
+      _returnRequests = await cache.loadReturns();
+      _wallets = await cache.loadWallets();
+      _currencies = await cache.loadCurrencies();
+      for (final p in ['day', 'last2days', 'week', 'month', 'all']) {
+        final s = await cache.loadSummary(p);
+        if (s != null) _summaries[p] = s;
+      }
+      if (_orders.isNotEmpty) {
+        _knownOrderIds.addAll(_orders.map((o) => o.id));
+        _hasInitialOrderSnapshot = true;
+      }
+    }
+
+    _isBootstrapping = false;
+    notifyListeners();
+
+    // Initialize connection probing & connectivity listener in background
+    await apiClient.init();
+    _startConnectivityWatcher();
+
+    if (isLoggedIn) {
+      _startPolling();
+      unawaited(_runPostStartupSync());
+    }
+  }
+
+  Future<void> _runPostStartupSync() async {
+    if (apiClient.activeRoute == ActiveRoute.offline) return;
+    await _verifySessionSilently();
+    if (!isLoggedIn) return;
+    if (queue.hasPendingOperations) {
+      await queue.syncAllFifo();
+    }
+    await Future.wait([
+      refreshOrders(silent: true),
+      refreshMeta(),
+      refreshReturnRequests(silent: true),
+    ]);
+  }
+
+  void _startConnectivityWatcher() {
+    _connectivitySub?.cancel();
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) async {
+      final hasAny = results.any((r) => r != ConnectivityResult.none);
+      if (!hasAny) {
+        await apiClient.checkConnection();
+        return;
+      }
+      final route = await apiClient.checkConnection();
+      if (route != ActiveRoute.offline && isLoggedIn) {
+        if (queue.hasPendingOperations) {
+          await queue.syncAllFifo();
+        }
+        await refreshOrders(silent: true);
+      }
+    });
+  }
+
+  void _startPolling() {
+    _pollingTimer?.cancel();
+    _pollingTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
+      if (!isLoggedIn) return;
+      if (apiClient.activeRoute == ActiveRoute.offline) {
+        await apiClient.checkConnection();
+      }
+      if (apiClient.activeRoute == ActiveRoute.offline) return;
+      if (queue.hasPendingOperations) {
+        await queue.syncAllFifo();
+      }
+      await _silentPollForNewOrders();
+    });
+  }
+
+  Future<void> _silentPollForNewOrders() async {
+    if (_session == null) return;
+    try {
+      final data = await apiClient.get(
+        '/driver/orders',
+        queryParams: {
+          'driver_id': _session!.id.toString(),
+          'page': '1',
+          'limit': '200',
+          'period': 'all',
+        },
+      );
+      if (data is! Map) return;
+      final incomingOrders = _parseOrdersList(data['orders']);
+      final incomingAccount = data['account'] is Map
+          ? DriverAccount.fromJson(Map<String, dynamic>.from(data['account']))
+          : _account;
+
+      if (_hasInitialOrderSnapshot) {
+        final newActive = incomingOrders.where((o) {
+          return !_knownOrderIds.contains(o.id) && FinancialUtils.isActivePendingOrder(o);
+        }).toList();
+
+        if (newActive.isNotEmpty) {
+          await NotificationService.notifyNewOrders(
+            count: newActive.length,
+            firstCustomer: newActive.first.customerName,
+            firstOrderId: newActive.first.id,
+          );
+        }
+      }
+
+      _orders = incomingOrders;
+      _account = incomingAccount;
+      _knownOrderIds
+        ..clear()
+        ..addAll(_orders.map((o) => o.id));
+      _hasInitialOrderSnapshot = true;
+      _lastCacheSync = DateTime.now();
+
+      await cache.saveOrders(_orders);
+      await cache.saveAccount(_account);
+      notifyListeners();
+    } catch (_) {
+      // Silent background poll ignores transient errors
+    }
+  }
+
+  Future<void> _verifySessionSilently() async {
+    try {
+      final res = await apiClient.get('/auth/me');
+      if (res is Map && res['user'] is Map) {
+        final u = Map<String, dynamic>.from(res['user']);
+        _session = UserSession(
+          token: _session!.token,
+          id: parseInt(u['id'], _session!.id),
+          username: (u['username'] ?? _session!.username).toString(),
+          name: (u['name'] ?? u['username'] ?? _session!.name).toString(),
+          role: (u['role'] ?? _session!.role).toString(),
+        );
+        await cache.saveSession(_session!);
+        notifyListeners();
+      }
+    } on ApiException catch (e) {
+      if (e.statusCode == 401 && !queue.hasPendingOperations) {
+        await logout(force: true);
+      }
+    } catch (_) {}
+  }
+
+  Future<ActionResult> login({
+    required String username,
+    required String password,
+    String? customServerUrl,
+  }) async {
+    if (customServerUrl != null && customServerUrl.trim().isNotEmpty) {
+      await apiClient.applyLoginServerUrl(customServerUrl);
+    } else {
+      await apiClient.checkConnection();
+    }
+
+    try {
+      final res = await apiClient.post('/auth/login', {
+        'username': username.trim(),
+        'password': password,
+      });
+
+      if (res is! Map || (res['token'] ?? '').toString().isEmpty) {
+        return const ActionResult(
+          success: false,
+          message: 'استجابة غير صالحة من السيرفر أثناء تسجيل الدخول',
+        );
+      }
+
+      final userMap = res['user'] is Map ? Map<String, dynamic>.from(res['user']) : <String, dynamic>{};
+      final session = UserSession(
+        token: res['token'].toString(),
+        id: parseInt(userMap['id'] ?? res['driver_id']),
+        username: (userMap['username'] ?? username.trim()).toString(),
+        name: (userMap['name'] ?? userMap['username'] ?? username.trim()).toString(),
+        role: (userMap['role'] ?? 'driver').toString(),
+      );
+
+      _session = session;
+      apiClient.setAuthToken(session.token);
+      await cache.saveSession(session);
+      _hasInitialOrderSnapshot = false;
+      _knownOrderIds.clear();
+      notifyListeners();
+
+      _startPolling();
+      await Future.wait([
+        refreshOrders(silent: true),
+        refreshMeta(),
+        refreshReturnRequests(silent: true),
+      ]);
+
+      return const ActionResult(success: true, message: 'تم تسجيل الدخول بنجاح');
+    } on ApiException catch (e) {
+      return ActionResult(success: false, message: e.message);
+    } catch (e) {
+      return ActionResult(success: false, message: 'تعذر تسجيل الدخول: $e');
+    }
+  }
+
+  Future<bool> logout({bool force = false}) async {
+    if (!force && queue.hasPendingOperations) {
+      return false;
+    }
+    _pollingTimer?.cancel();
+    _session = null;
+    _orders = [];
+    _account = const DriverAccount();
+    _returnRequests = [];
+    _summaries.clear();
+    _knownOrderIds.clear();
+    _hasInitialOrderSnapshot = false;
+    apiClient.setAuthToken(null);
+    await cache.clearSession();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _themeMode = mode;
+    await cache.saveThemeMode(mode);
+    notifyListeners();
+  }
+
+  Future<void> setFilters({String? status, String? period}) async {
+    if (status != null) _statusFilter = status;
+    if (period != null) _periodFilter = period;
+    await cache.saveFilters(status: _statusFilter, period: _periodFilter);
+    notifyListeners();
+  }
+
+  Future<void> resetFilters() async {
+    _statusFilter = '';
+    _periodFilter = 'all';
+    await cache.saveFilters(status: '', period: 'all');
+    notifyListeners();
+  }
+
+  Future<void> refreshOrders({bool silent = false}) async {
+    if (_session == null) return;
+    if (!silent) {
+      _isLoadingOrders = true;
+      _lastError = null;
+      notifyListeners();
+    }
+
+    try {
+      if (queue.hasPendingOperations && apiClient.activeRoute != ActiveRoute.offline) {
+        await queue.syncAllFifo();
+      }
+      final data = await apiClient.get(
+        '/driver/orders',
+        queryParams: {
+          'driver_id': _session!.id.toString(),
+          'page': '1',
+          'limit': '300',
+          'period': 'all',
+        },
+      );
+      if (data is Map) {
+        _orders = _parseOrdersList(data['orders']);
+        if (data['account'] is Map) {
+          _account = DriverAccount.fromJson(Map<String, dynamic>.from(data['account']));
+        }
+        _knownOrderIds
+          ..clear()
+          ..addAll(_orders.map((o) => o.id));
+        _hasInitialOrderSnapshot = true;
+        _lastCacheSync = DateTime.now();
+
+        await cache.saveOrders(_orders);
+        await cache.saveAccount(_account);
+      }
+    } on ApiException catch (e) {
+      if (!silent) _lastError = e.message;
+    } catch (e) {
+      if (!silent) _lastError = e.toString();
+    } finally {
+      _isLoadingOrders = false;
+      notifyListeners();
+    }
+  }
+
+  DriverOrder? findOrderById(int orderId) {
+    for (final o in allOrders) {
+      if (o.id == orderId) return o;
+    }
+    return null;
+  }
+
+  Future<List<OrderItem>> refreshOrderItems(int orderId) async {
+    final existing = findOrderById(orderId);
+    try {
+      final data = await apiClient.get(
+        '/driver/order-items',
+        queryParams: {'order_id': orderId.toString()},
+      );
+      if (data is Map && data['items'] is List) {
+        final items = (data['items'] as List)
+            .whereType<Map>()
+            .map((e) => OrderItem.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        final idx = _orders.indexWhere((o) => o.id == orderId);
+        if (idx != -1) {
+          _orders[idx] = _orders[idx].copyWith(items: items);
+          await cache.saveOrders(_orders);
+          notifyListeners();
+        }
+        return items;
+      }
+    } catch (_) {}
+    return existing?.items ?? [];
+  }
+
+  Future<void> refreshMeta() async {
+    try {
+      final results = await Future.wait([
+        apiClient.get('/wallets').catchError((_) => null),
+        apiClient.get('/currencies').catchError((_) => null),
+      ]);
+
+      final wData = results[0];
+      if (wData is List) {
+        _wallets = wData
+            .whereType<Map>()
+            .map((e) => WalletModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        await cache.saveWallets(_wallets);
+      } else if (wData is Map && wData['wallets'] is List) {
+        _wallets = (wData['wallets'] as List)
+            .whereType<Map>()
+            .map((e) => WalletModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        await cache.saveWallets(_wallets);
+      }
+
+      final cData = results[1];
+      if (cData is List) {
+        final parsed = cData
+            .whereType<Map>()
+            .map((e) => CurrencyModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        if (parsed.isNotEmpty) {
+          _currencies = parsed;
+          await cache.saveCurrencies(_currencies);
+        }
+      } else if (cData is Map && cData['currencies'] is List) {
+        final parsed = (cData['currencies'] as List)
+            .whereType<Map>()
+            .map((e) => CurrencyModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        if (parsed.isNotEmpty) {
+          _currencies = parsed;
+          await cache.saveCurrencies(_currencies);
+        }
+      }
+
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> refreshReturnRequests({bool silent = false}) async {
+    if (_session == null) return;
+    if (!silent) {
+      _isLoadingReturns = true;
+      notifyListeners();
+    }
+    try {
+      final data = await apiClient.get(
+        '/driver/return-requests',
+        queryParams: {'driver_id': _session!.id.toString()},
+      );
+      if (data is Map && data['return_requests'] is List) {
+        _returnRequests = (data['return_requests'] as List)
+            .whereType<Map>()
+            .map((e) => ReturnRequest.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+        await cache.saveReturns(_returnRequests);
+      }
+    } catch (_) {
+    } finally {
+      _isLoadingReturns = false;
+      notifyListeners();
+    }
+  }
+
+  Future<DriverSummary?> fetchSummary(String period) async {
+    if (_session == null) return null;
+    _isLoadingSummary = true;
+    notifyListeners();
+    try {
+      final apiPeriod = period == 'today' ? 'day' : period;
+      final data = await apiClient.get(
+        '/driver/summary',
+        queryParams: {
+          'driver_id': _session!.id.toString(),
+          'period': apiPeriod,
+        },
+      );
+      if (data is Map) {
+        final summary = DriverSummary.fromJson(Map<String, dynamic>.from(data));
+        _summaries[apiPeriod] = summary;
+        await cache.saveSummary(apiPeriod, summary);
+        return summary;
+      }
+    } catch (_) {
+      return _summaries[period == 'today' ? 'day' : period];
+    } finally {
+      _isLoadingSummary = false;
+      notifyListeners();
+    }
+    return _summaries[period == 'today' ? 'day' : period];
+  }
+
+  Future<ActionResult> submitDeliveryUpdate({
+    required DriverOrder order,
+    required String deliveryStatus,
+    String? paymentMethod,
+    double cashCollected = 0,
+    double walletCollected = 0,
+    int? walletId,
+    int? cashCurrencyId,
+    int? walletCurrencyId,
+    String notes = '',
+  }) async {
+    if (FinancialUtils.isFinalStatus(order.status)) {
+      return const ActionResult(
+        success: false,
+        message: 'هذا الطلب منتهٍ بالفعل ولا يمكن تعديله',
+      );
+    }
+
+    final opId = OfflineQueueService.generateOperationId('del');
+    final payload = <String, dynamic>{
+      'order_id': order.id,
+      'delivery_status': deliveryStatus,
+      'notes': notes.trim(),
+      'operation_id': opId,
+    };
+
+    if (deliveryStatus == 'تم التوصيل') {
+      payload['payment_method'] = paymentMethod ?? 'نقدي';
+      payload['cash_collected'] = cashCollected;
+      payload['wallet_collected'] = walletCollected;
+      payload['wallet_id'] = walletId;
+      payload['cash_currency_id'] = cashCurrencyId ?? baseCurrency.id;
+      payload['wallet_currency_id'] = walletCurrencyId ?? baseCurrency.id;
+    }
+
+    // If offline or already has pending FIFO operations, enqueue immediately to preserve FIFO order
+    if (apiClient.activeRoute == ActiveRoute.offline || queue.hasPendingOperations) {
+      await queue.enqueueDeliveryUpdate(payload);
+      notifyListeners();
+      return const ActionResult(
+        success: true,
+        queuedOffline: true,
+        message: 'تم حفظ التحديث محلياً وستتم مزامنته تلقائياً فور عودة الاتصال',
+      );
+    }
+
+    try {
+      await apiClient.post('/driver/update-delivery', payload, operationId: opId);
+      await refreshOrders(silent: true);
+      return const ActionResult(
+        success: true,
+        message: 'تم تحديث حالة التوصيل بنجاح',
+      );
+    } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        await queue.enqueueDeliveryUpdate(payload);
+        notifyListeners();
+        return ActionResult(
+          success: true,
+          queuedOffline: true,
+          message: e.isTimeout
+              ? 'انتهت المهلة — تم حفظ العملية في طابور المزامنة الآمن لمنع التكرار'
+              : 'انقطع الاتصال — تم حفظ التحديث محلياً وسيتم إرساله تلقائياً',
+        );
+      }
+      return ActionResult(success: false, message: e.message);
+    } catch (e) {
+      await queue.enqueueDeliveryUpdate(payload);
+      notifyListeners();
+      return const ActionResult(
+        success: true,
+        queuedOffline: true,
+        message: 'تم حفظ التحديث في طابور المزامنة المحلي',
+      );
+    }
+  }
+
+  Future<ActionResult> confirmReturnRequest(ReturnRequest req) async {
+    final opId = OfflineQueueService.generateOperationId('ret');
+    final payload = {
+      'return_id': req.id,
+      'operation_id': opId,
+    };
+
+    if (apiClient.activeRoute == ActiveRoute.offline || queue.hasPendingOperations) {
+      await queue.enqueueConfirmReturn(req.id, operationId: opId);
+      notifyListeners();
+      return const ActionResult(
+        success: true,
+        queuedOffline: true,
+        message: 'تم حفظ تأكيد المرتجع محلياً وسيتم إرساله فور عودة الاتصال',
+      );
+    }
+
+    try {
+      await apiClient.post('/driver/confirm-return', payload, operationId: opId);
+      await refreshReturnRequests(silent: true);
+      await refreshOrders(silent: true);
+      return const ActionResult(
+        success: true,
+        message: 'تم تأكيد استلام المرتجع بنجاح',
+      );
+    } on ApiException catch (e) {
+      if (e.isNetworkError) {
+        await queue.enqueueConfirmReturn(req.id, operationId: opId);
+        notifyListeners();
+        return const ActionResult(
+          success: true,
+          queuedOffline: true,
+          message: 'تم حفظ تأكيد المرتجع في طابور المزامنة المحلي',
+        );
+      }
+      return ActionResult(success: false, message: e.message);
+    } catch (_) {
+      await queue.enqueueConfirmReturn(req.id, operationId: opId);
+      notifyListeners();
+      return const ActionResult(
+        success: true,
+        queuedOffline: true,
+        message: 'تم حفظ تأكيد المرتجع في طابور المزامنة المحلي',
+      );
+    }
+  }
+
+  Future<SyncRunResult> triggerManualSync() async {
+    await apiClient.checkConnection();
+    final res = await queue.syncAllFifo();
+    if (res.syncedCount > 0) {
+      await refreshOrders(silent: true);
+      await refreshReturnRequests(silent: true);
+    }
+    return res;
+  }
+
+  // ============ Preparation Checklist ============
+
+  Set<String> getPreparedKeys(int orderId) => _preparedMap[orderId] ?? <String>{};
+
+  bool isItemPrepared(int orderId, OrderItem item) {
+    return getPreparedKeys(orderId).contains(item.uniquePrepKey);
+  }
+
+  int getPreparedCount(DriverOrder order) {
+    final set = getPreparedKeys(order.id);
+    if (order.items.isEmpty) return set.length;
+    return order.items.where((i) => set.contains(i.uniquePrepKey)).length;
+  }
+
+  bool isOrderFullyPrepared(DriverOrder order) {
+    final s = order.status.trim();
+    final prep = (order.prepStatus ?? '').trim().toLowerCase();
+    if (prep == 'pending') return false;
+    if (s == 'جاهز للتوصيل' || s == 'جاهز' || s == 'ready' || prep == 'ready' || prep == 'تم التجهيز') {
+      return true;
+    }
+    if (order.items.isEmpty) return getPreparedKeys(order.id).isNotEmpty;
+    return getPreparedCount(order) >= order.items.length;
+  }
+
+  Future<void> togglePreparedItem(int orderId, OrderItem item) async {
+    final set = Set<String>.from(_preparedMap[orderId] ?? <String>{});
+    if (set.contains(item.uniquePrepKey)) {
+      set.remove(item.uniquePrepKey);
+    } else {
+      set.add(item.uniquePrepKey);
+    }
+    _preparedMap[orderId] = set;
+    await cache.savePreparedMap(_preparedMap);
+    notifyListeners();
+  }
+
+  Future<void> toggleAllPrepared(DriverOrder order) async {
+    if (order.items.isEmpty) return;
+    final allPrepared = getPreparedCount(order) >= order.items.length;
+    if (allPrepared) {
+      _preparedMap.remove(order.id);
+    } else {
+      _preparedMap[order.id] = order.items.map((e) => e.uniquePrepKey).toSet();
+    }
+    await cache.savePreparedMap(_preparedMap);
+    notifyListeners();
+  }
+
+  Future<void> clearAllPreparedItems() async {
+    _preparedMap.clear();
+    await cache.savePreparedMap(_preparedMap);
+    notifyListeners();
+  }
+
+  // ============ Filtering Helpers ============
+
+  List<DriverOrder> _parseOrdersList(dynamic raw) {
+    if (raw is! List) return [];
+    return raw
+        .whereType<Map>()
+        .map((e) => DriverOrder.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
+  bool _matchesStatus(DriverOrder order, String filter) {
+    if (filter.isEmpty) return true;
+    if (filter == 'جاهز للتوصيل' || filter == 'جاهز') {
+      return order.status == 'جاهز للتوصيل' ||
+          order.status == 'جاهز' ||
+          isOrderFullyPrepared(order);
+    }
+    return order.status == filter;
+  }
+
+  bool _matchesPeriod(DriverOrder order, String period) {
+    if (period.isEmpty || period == 'all') return true;
+    final raw = order.orderDate;
+    if (raw == null || raw.isEmpty) return true;
+    final dt = DateTime.tryParse(raw);
+    if (dt == null) return true;
+    final local = dt.isUtc ? dt.add(const Duration(hours: 3)) : dt;
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+
+    switch (period) {
+      case 'today':
+      case 'day':
+        return !local.isBefore(todayStart);
+      case 'last2days':
+        return !local.isBefore(todayStart.subtract(const Duration(days: 2)));
+      case 'week':
+        return !local.isBefore(todayStart.subtract(const Duration(days: 7)));
+      case 'month':
+        return !local.isBefore(todayStart.subtract(const Duration(days: 30)));
+      default:
+        return true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollingTimer?.cancel();
+    _connectivitySub?.cancel();
+    apiClient.removeListener(_onChildChanged);
+    queue.removeListener(_onChildChanged);
+    super.dispose();
+  }
+}

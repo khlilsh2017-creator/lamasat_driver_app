@@ -1,0 +1,72 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+class NotificationService {
+  static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  static bool _initialized = false;
+
+  static const AndroidNotificationChannel _ordersChannel = AndroidNotificationChannel(
+    'lamasat_driver_orders',
+    'طلبات التوصيل الجديدة',
+    description: 'تنبيهات عند إسناد طلبات جديدة للمندوب',
+    importance: Importance.high,
+    playSound: true,
+    enableVibration: true,
+  );
+
+  static Future<void> init() async {
+    if (_initialized) return;
+    try {
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const settings = InitializationSettings(android: androidInit);
+      await _plugin.initialize(settings);
+
+      final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      await androidPlugin?.createNotificationChannel(_ordersChannel);
+      await androidPlugin?.requestNotificationsPermission();
+      _initialized = true;
+    } catch (_) {
+      // Safe fallback if notification channel fails on older devices
+    }
+  }
+
+  static Future<void> notifyNewOrders({
+    required int count,
+    String? firstCustomer,
+    int? firstOrderId,
+  }) async {
+    try {
+      await HapticFeedback.heavyImpact();
+      await SystemSound.play(SystemSoundType.alert);
+    } catch (_) {}
+
+    if (!_initialized) return;
+    try {
+      final title = count == 1
+          ? 'طلب توصيل جديد #$firstOrderId'
+          : 'لديك $count طلبات توصيل جديدة';
+      final body = count == 1 && firstCustomer != null
+          ? 'العميل: $firstCustomer — افتح التطبيق لمراجعة التفاصيل'
+          : 'تم إسناد طلبات جديدة لحسابك، اضغط للمراجعة';
+
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'lamasat_driver_orders',
+          'طلبات التوصيل الجديدة',
+          channelDescription: 'تنبيهات عند إسناد طلبات جديدة للمندوب',
+          importance: Importance.high,
+          priority: Priority.high,
+          playSound: true,
+          enableVibration: true,
+        ),
+      );
+      await _plugin.show(
+        DateTime.now().millisecondsSinceEpoch % 100000,
+        title,
+        body,
+        details,
+      );
+    } catch (_) {}
+  }
+}
