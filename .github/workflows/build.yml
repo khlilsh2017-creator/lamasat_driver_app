@@ -1,4 +1,4 @@
-name: Build Lamasat Driver APK
+﻿name: Build Lamasat Driver APK
 
 on:
   push:
@@ -46,7 +46,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lamasat-driver-release-apk
-          path: |
-            build/app/outputs/flutter-apk/app-release.apk
-            build/app/outputs/flutter-apk/lamasat-driver-v1.0.0.apk
+          path: build/app/outputs/flutter-apk/lamasat-driver-v1.0.0.apk
           retention-days: 30
+
