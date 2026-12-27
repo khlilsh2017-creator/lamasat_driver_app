@@ -55,6 +55,16 @@ class TextLinkUtils {
     return cleaned.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
   }
 
+  /// Split multiple phone numbers separated by comma, dash, slash, or pipe (cloud parity)
+  static List<String> splitPhones(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return [];
+    return raw
+        .split(RegExp(r'[,/\-|]+'))
+        .map((e) => e.trim())
+        .where((e) => e.replaceAll(RegExp(r'\D'), '').length >= 6)
+        .toList();
+  }
+
   static String normalizeYemenPhone(String raw) {
     var digits = raw.replaceAll(RegExp(r'[^\d+]'), '');
     if (digits.startsWith('00')) {
@@ -98,17 +108,42 @@ class TextLinkUtils {
     return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  static String formatOrderDate(String? raw) {
-    if (raw == null || raw.trim().isEmpty) return '-';
+  static DateTime? parseOrderDateTime(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
     final dt = DateTime.tryParse(raw.trim());
-    if (dt == null) return raw;
-    final local = dt.isUtc ? dt.add(const Duration(hours: 3)) : dt;
+    if (dt == null) return null;
+    return dt.isUtc ? dt.add(const Duration(hours: 3)) : dt;
+  }
+
+  static String formatOrderDate(String? raw) {
+    final local = parseOrderDateTime(raw);
+    if (local == null) return raw ?? 'تاريخ غير محدد';
     final y = local.year.toString().padLeft(4, '0');
     final m = local.month.toString().padLeft(2, '0');
     final d = local.day.toString().padLeft(2, '0');
-    final hh = local.hour.toString().padLeft(2, '0');
+    final hour24 = local.hour;
+    final isPm = hour24 >= 12;
+    final hour12 = hour24 == 0 ? 12 : (hour24 > 12 ? hour24 - 12 : hour24);
+    final hh = hour12.toString().padLeft(2, '0');
     final mm = local.minute.toString().padLeft(2, '0');
-    return '$y-$m-$d  $hh:$mm';
+    final suffix = isPm ? 'م' : 'ص';
+    return '$y/$m/$d • $hh:$mm $suffix';
+  }
+
+  static String periodArabicLabel(String period) {
+    switch (period) {
+      case 'today':
+      case 'day':
+        return 'اليوم';
+      case 'last2days':
+        return 'آخر يومين';
+      case 'week':
+        return 'آخر 7 أيام';
+      case 'month':
+        return 'آخر 30 يوم';
+      default:
+        return 'الكل';
+    }
   }
 
   static const List<String> driverTips = [
@@ -117,7 +152,7 @@ class TextLinkUtils {
     'التواصل مع العميل عبر واتساب أو اتصال قبل الوصول بدقائق يقلل فرص فشل التسليم.',
     'استخدم وضع البطاقات السريعة (Swipe) لتحديث حالة الطلبات بيد واحدة بسهولة أثناء التوصيل.',
     'عند انقطاع الإنترنت، لا تقلق — يتم حفظ التحديثات محلياً ومزامنتها تلقائياً فور عودة الشبكة.',
-    'راجع تعديلات الطلب الملوّنة داخل الفاتورة للتأكد من أي صنف مضاف أو معدل قبل التسليم.',
+    'يمكنك تخصيص طريقة عرض البطاقات وحجم الخط والألوان من قائمة تخصيص العرض في أي وقت.',
   ];
 
   static String randomDriverTip() {

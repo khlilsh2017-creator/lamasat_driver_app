@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/connection_models.dart';
 import '../services/driver_controller.dart';
 import 'connection_settings_sheet.dart';
+import 'display_settings_screen.dart';
 
 class ProfileScreen extends StatelessWidget {
   final DriverController controller;
@@ -122,7 +123,24 @@ class ProfileScreen extends StatelessWidget {
         ),
         const SizedBox(height: 14),
 
-        // Connection card
+        // Display Customization prominent card
+        Card(
+          child: ListTile(
+            leading: Icon(Icons.tune_rounded, color: theme.colorScheme.primary),
+            title: const Text(
+              'تخصيص العرض والواجهة',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: const Text(
+              'كثافة البطاقات، إظهار المنتجات، حجم الخط، الألوان، والترتيب',
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => DisplaySettingsScreen.open(context, controller),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Connection & Offline Queue card
         Card(
           child: Column(
             children: [
@@ -169,48 +187,6 @@ class ProfileScreen extends StatelessWidget {
         ),
         const SizedBox(height: 14),
 
-        // Theme & App preferences
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'مظهر التطبيق',
-                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<ThemeMode>(
-                    segments: const [
-                      ButtonSegment(
-                        value: ThemeMode.light,
-                        label: Text('فاتح'),
-                        icon: Icon(Icons.light_mode_outlined, size: 18),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.dark,
-                        label: Text('ليلي'),
-                        icon: Icon(Icons.dark_mode_outlined, size: 18),
-                      ),
-                      ButtonSegment(
-                        value: ThemeMode.system,
-                        label: Text('النظام'),
-                        icon: Icon(Icons.brightness_auto_outlined, size: 18),
-                      ),
-                    ],
-                    selected: {controller.themeMode},
-                    onSelectionChanged: (s) => controller.setThemeMode(s.first),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-
         Card(
           child: Column(
             children: [
@@ -246,7 +222,7 @@ class ProfileScreen extends StatelessWidget {
         const SizedBox(height: 16),
         Center(
           child: Text(
-            'مندوبي - لمسات منزلية • الإصدار 1.0.0',
+            'مندوبي - لمسات منزلية • الإصدار 2.0.0',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),

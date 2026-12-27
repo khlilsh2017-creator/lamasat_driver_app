@@ -2,8 +2,10 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import '../models/connection_models.dart';
+import '../models/display_settings.dart';
 import '../models/driver_models.dart';
 import '../utils/financial_utils.dart';
+import '../utils/text_link_utils.dart';
 import 'api_client.dart';
 import 'notification_service.dart';
 import 'offline_cache_service.dart';
@@ -18,6 +20,20 @@ class ActionResult {
     required this.success,
     this.queuedOffline = false,
     required this.message,
+  });
+}
+
+class DashboardPeriodStats {
+  final int deliveriesCount;
+  final double totalFees;
+  final double totalCollected;
+  final double totalPaidToShop;
+
+  const DashboardPeriodStats({
+    required this.deliveriesCount,
+    required this.totalFees,
+    required this.totalCollected,
+    required this.totalPaidToShop,
   });
 }
 
@@ -36,6 +52,7 @@ class DriverController extends ChangeNotifier {
   Map<int, Set<String>> _preparedMap = {};
 
   ThemeMode _themeMode = ThemeMode.system;
+  DisplaySettings _displaySettings = const DisplaySettings();
   String _statusFilter = '';
   String _periodFilter = 'all';
   bool _isBootstrapping = true;
@@ -71,6 +88,7 @@ class DriverController extends ChangeNotifier {
   String? get lastError => _lastError;
 
   ThemeMode get themeMode => _themeMode;
+  DisplaySettings get displaySettings => _displaySettings;
   String get statusFilter => _statusFilter;
   String get periodFilter => _periodFilter;
 
@@ -96,12 +114,61 @@ class DriverController extends ChangeNotifier {
   List<DriverOrder> get activePendingOrders =>
       allOrders.where((o) => FinancialUtils.isActivePendingOrder(o)).toList();
 
+  DashboardPeriodStats get currentPeriodStats {
+    if (_periodFilter == 'all' && _account.totalDeliveries > 0) {
+      return DashboardPeriodStats(
+        deliveriesCount: _account.totalDeliveries,
+        totalFees: _account.totalFees,
+        totalCollected: _account.totalCollected,
+        totalPaidToShop: _account.totalPaidToShop,
+      );
+    }
+    final periodOrders = allOrders.where((o) => _matchesPeriod(o, _periodFilter));
+    int delivered = 0;
+    double fees = 0;
+    double collected = 0;
+    for (final o in periodOrders) {
+      if (FinancialUtils.isDeliveredStatus(o.status)) {
+        delivered++;
+        fees += o.deliveryFee;
+        collected += o.actualCollected > 0 ? o.actualCollected : FinancialUtils.getOrderDueAmount(o);
+      }
+    }
+    return DashboardPeriodStats(
+      deliveriesCount: delivered,
+      totalFees: fees,
+      totalCollected: collected,
+      totalPaidToShop: _account.totalPaidToShop,
+    );
+  }
+
   List<DriverOrder> get filteredOrders {
-    return allOrders.where((order) {
+    final list = allOrders.where((order) {
       if (!_matchesPeriod(order, _periodFilter)) return false;
       if (!_matchesStatus(order, _statusFilter)) return false;
       return true;
     }).toList();
+
+    list.sort((a, b) {
+      final dateA = TextLinkUtils.parseOrderDateTime(a.orderDate)?.millisecondsSinceEpoch ?? 0;
+      final dateB = TextLinkUtils.parseOrderDateTime(b.orderDate)?.millisecondsSinceEpoch ?? 0;
+      switch (_displaySettings.sortMode) {
+        case OrderSortMode.oldest:
+          return dateA != dateB ? dateA.compareTo(dateB) : a.id.compareTo(b.id);
+        case OrderSortMode.highestDue:
+          final dueA = FinancialUtils.getOrderDueAmount(a);
+          final dueB = FinancialUtils.getOrderDueAmount(b);
+          return dueB != dueA ? dueB.compareTo(dueA) : dateB.compareTo(dateA);
+        case OrderSortMode.activeFirst:
+          final actA = FinancialUtils.isActivePendingOrder(a) ? 0 : 1;
+          final actB = FinancialUtils.isActivePendingOrder(b) ? 0 : 1;
+          return actA != actB ? actA.compareTo(actB) : dateB.compareTo(dateA);
+        case OrderSortMode.newest:
+          return dateB != dateA ? dateB.compareTo(dateA) : b.id.compareTo(a.id);
+      }
+    });
+
+    return list;
   }
 
   DriverSummary? summaryFor(String period) => _summaries[period];
@@ -111,6 +178,7 @@ class DriverController extends ChangeNotifier {
     notifyListeners();
 
     _themeMode = await cache.loadThemeMode();
+    _displaySettings = await cache.loadDisplaySettings();
     final filters = await cache.loadFilters();
     _statusFilter = filters.status;
     _periodFilter = filters.period;
@@ -122,7 +190,6 @@ class DriverController extends ChangeNotifier {
 
     if (_session != null) {
       apiClient.setAuthToken(_session!.token);
-      // Instant offline-first hydration from local cache
       _orders = await cache.loadOrders();
       _account = await cache.loadAccount();
       _returnRequests = await cache.loadReturns();
@@ -141,7 +208,6 @@ class DriverController extends ChangeNotifier {
     _isBootstrapping = false;
     notifyListeners();
 
-    // Initialize connection probing & connectivity listener in background
     await apiClient.init();
     _startConnectivityWatcher();
 
@@ -241,9 +307,7 @@ class DriverController extends ChangeNotifier {
       await cache.saveOrders(_orders);
       await cache.saveAccount(_account);
       notifyListeners();
-    } catch (_) {
-      // Silent background poll ignores transient errors
-    }
+    } catch (_) {}
   }
 
   Future<void> _verifySessionSilently() async {
@@ -344,6 +408,18 @@ class DriverController extends ChangeNotifier {
   Future<void> setThemeMode(ThemeMode mode) async {
     _themeMode = mode;
     await cache.saveThemeMode(mode);
+    notifyListeners();
+  }
+
+  Future<void> updateDisplaySettings(DisplaySettings updated) async {
+    _displaySettings = updated;
+    await cache.saveDisplaySettings(updated);
+    notifyListeners();
+  }
+
+  Future<void> resetDisplaySettings() async {
+    _displaySettings = const DisplaySettings();
+    await cache.saveDisplaySettings(_displaySettings);
     notifyListeners();
   }
 
@@ -572,7 +648,6 @@ class DriverController extends ChangeNotifier {
       payload['wallet_currency_id'] = walletCurrencyId ?? baseCurrency.id;
     }
 
-    // If offline or already has pending FIFO operations, enqueue immediately to preserve FIFO order
     if (apiClient.activeRoute == ActiveRoute.offline || queue.hasPendingOperations) {
       await queue.enqueueDeliveryUpdate(payload);
       notifyListeners();
@@ -603,7 +678,7 @@ class DriverController extends ChangeNotifier {
         );
       }
       return ActionResult(success: false, message: e.message);
-    } catch (e) {
+    } catch (_) {
       await queue.enqueueDeliveryUpdate(payload);
       notifyListeners();
       return const ActionResult(
@@ -748,11 +823,8 @@ class DriverController extends ChangeNotifier {
 
   bool _matchesPeriod(DriverOrder order, String period) {
     if (period.isEmpty || period == 'all') return true;
-    final raw = order.orderDate;
-    if (raw == null || raw.isEmpty) return true;
-    final dt = DateTime.tryParse(raw);
-    if (dt == null) return true;
-    final local = dt.isUtc ? dt.add(const Duration(hours: 3)) : dt;
+    final local = TextLinkUtils.parseOrderDateTime(order.orderDate);
+    if (local == null) return true;
     final now = DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
 

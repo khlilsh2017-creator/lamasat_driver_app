@@ -3,6 +3,7 @@ import '../models/connection_models.dart';
 import '../services/driver_controller.dart';
 import '../utils/text_link_utils.dart';
 import 'connection_settings_sheet.dart';
+import 'display_settings_screen.dart';
 import 'orders_screen.dart';
 import 'profile_screen.dart';
 import 'returns_screen.dart';
@@ -121,6 +122,11 @@ class _HomeShellState extends State<HomeShell> {
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
+          IconButton(
+            tooltip: 'تخصيص العرض',
+            onPressed: () => DisplaySettingsScreen.open(context, widget.controller),
+            icon: const Icon(Icons.tune_rounded),
+          ),
           if (pendingSync > 0)
             Padding(
               padding: const EdgeInsetsDirectional.only(end: 6),

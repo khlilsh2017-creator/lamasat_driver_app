@@ -30,6 +30,7 @@ class LamasatDriverApp extends StatelessWidget {
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
+        final display = controller.displaySettings;
         return MaterialApp(
           title: 'مندوبي - لمسات منزلية',
           debugShowCheckedModeBanner: false,
@@ -43,13 +44,19 @@ class LamasatDriverApp extends StatelessWidget {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
+          theme: AppTheme.light(seedColor: display.accentColor),
+          darkTheme: AppTheme.dark(seedColor: display.accentColor),
           themeMode: controller.themeMode,
           builder: (context, child) {
-            return Directionality(
-              textDirection: TextDirection.rtl,
-              child: child ?? const SizedBox.shrink(),
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(
+                textScaler: TextScaler.linear(display.fontScale),
+              ),
+              child: Directionality(
+                textDirection: TextDirection.rtl,
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
           home: controller.isBootstrapping

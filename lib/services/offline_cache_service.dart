@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/display_settings.dart';
 import '../models/driver_models.dart';
 
 class OfflineCacheService {
@@ -13,6 +14,7 @@ class OfflineCacheService {
   static const String _keySummaryPrefix = 'driver_summary_cache_v1_';
   static const String _keyPreparedMap = 'driver_prepared_items_v1';
   static const String _keyThemeMode = 'driver_theme_mode_v1';
+  static const String _keyDisplaySettings = 'driver_display_settings_v2';
   static const String _keyFilterStatus = 'driver_filter_status_v1';
   static const String _keyFilterPeriod = 'driver_filter_period_v1';
   static const String _keyWelcomeDate = 'driver_welcome_shown_date_v1';
@@ -200,6 +202,22 @@ class OfflineCacheService {
             ? 'light'
             : 'system';
     await prefs.setString(_keyThemeMode, value);
+  }
+
+  Future<DisplaySettings> loadDisplaySettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_keyDisplaySettings);
+    if (raw == null || raw.isEmpty) return const DisplaySettings();
+    try {
+      return DisplaySettings.fromJson(Map<String, dynamic>.from(jsonDecode(raw)));
+    } catch (_) {
+      return const DisplaySettings();
+    }
+  }
+
+  Future<void> saveDisplaySettings(DisplaySettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyDisplaySettings, jsonEncode(settings.toJson()));
   }
 
   Future<({String status, String period})> loadFilters() async {
