@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import '../widgets/order_images_strip.dart';
 import '../models/display_settings.dart';
 import '../models/driver_models.dart';
 import '../services/driver_controller.dart';
 import '../utils/financial_utils.dart';
 import '../utils/text_link_utils.dart';
+import 'add_note_sheet.dart';
 import 'delivery_update_sheet.dart';
 import 'display_settings_screen.dart';
 import 'invoice_detail_sheet.dart';
@@ -19,7 +21,6 @@ class OrdersScreen extends StatelessWidget {
     (value: 'جديد', label: 'جديد'),
     (value: 'مُسند لمندوب', label: 'مُسند لمندوب'),
     (value: 'جاهز للتوصيل', label: 'جاهز للتوصيل'),
-    (value: 'قيد التوصيل', label: 'قيد التوصيل'),
     (value: 'تم التسليم', label: 'تم التسليم'),
     (value: 'فشل التسليم', label: 'فشل التسليم'),
     (value: 'مرتجع جزئي', label: 'مرتجع جزئي'),
@@ -55,7 +56,6 @@ class OrdersScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 1. Hero Gradient Balance Card (Cloud Parity + Upgraded)
                   if (settings.showBalanceCard) ...[
                     Container(
                       padding: const EdgeInsets.all(16),
@@ -178,7 +178,6 @@ class OrdersScreen extends StatelessWidget {
                     const SizedBox(height: 12),
                   ],
 
-                  // 2. Cloud-Parity 4-Card Dashboard Stats Grid
                   if (settings.showDashboardStatsGrid) ...[
                     GridView.count(
                       crossAxisCount: 2,
@@ -217,7 +216,6 @@ class OrdersScreen extends StatelessWidget {
                     const SizedBox(height: 12),
                   ],
 
-                  // 3. Filter & Sort Row
                   Row(
                     children: [
                       Expanded(
@@ -278,7 +276,6 @@ class OrdersScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
 
-                  // 4. Horizontal Status Chips
                   SizedBox(
                     height: 38,
                     child: ListView.separated(
@@ -455,77 +452,251 @@ class _RichOrderCard extends StatelessWidget {
     required this.settings,
   });
 
-  void _openLightbox(BuildContext context, String url) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(12),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.5,
-              child: Center(
-                child: Image.network(
-                  url,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('تعذر تحميل الصورة', style: TextStyle(color: Colors.white)),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 8,
-              left: 8,
-              child: IconButton.filled(
-                style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.close, color: Colors.white),
-              ),
-            ),
-          ],
+
+  Future<void> _openDeliveryAction(BuildContext context, String status) async {
+    if (status == 'تم التوصيل' && FinancialUtils.getOrderDueAmount(order) <= 0) {
+      final res = await controller.submitDeliveryUpdate(
+        order: order,
+        deliveryStatus: 'تم التوصيل',
+        paymentMethod: 'نقدي',
+        cashCollected: 0,
+        walletCollected: 0,
+        notes: order.deliveryNotes ?? '',
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          backgroundColor: res.success
+              ? (res.queuedOffline ? const Color(0xFFD97706) : const Color(0xFF16A34A))
+              : const Color(0xFFDC2626),
         ),
-      ),
+      );
+      return;
+    }
+
+    await DeliveryUpdateSheet.show(
+      context,
+      controller: controller,
+      order: order,
+      initialStatus: status,
     );
   }
 
-  Future<void> _quickStatus(BuildContext context, String status) async {
-    if (status == 'تم التوصيل' && FinancialUtils.getOrderDueAmount(order) > 0) {
-      await DeliveryUpdateSheet.show(
-        context,
-        controller: controller,
-        order: order,
-        initialStatus: 'تم التوصيل',
-      );
-      return;
-    }
-    if (status == 'فشل') {
-      await DeliveryUpdateSheet.show(
-        context,
-        controller: controller,
-        order: order,
-        initialStatus: 'فشل',
-      );
-      return;
-    }
-    final res = await controller.submitDeliveryUpdate(
-      order: order,
-      deliveryStatus: status,
-      paymentMethod: order.paymentMethod,
-      cashCollected: 0,
-      walletCollected: 0,
-    );
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(res.message),
-        backgroundColor: res.success
-            ? (res.queuedOffline ? const Color(0xFFD97706) : const Color(0xFF16A34A))
-            : const Color(0xFFDC2626),
+  Widget _buildItemsTable(BuildContext context, List<OrderItem> items, OrderModifications? mods) {
+    final theme = Theme.of(context);
+    final showCheck = settings.showInlinePrepCheckboxes;
+    final showTotal = settings.showItemPrices;
+
+    return Table(
+      border: TableBorder.all(
+        color: theme.colorScheme.outlineVariant.withAlpha(110),
+        borderRadius: BorderRadius.circular(8),
       ),
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      columnWidths: {
+        0: const FlexColumnWidth(3.2), // اسم الصنف
+        1: const FlexColumnWidth(1.1), // العدد
+        if (showTotal) 2: const FlexColumnWidth(1.6), // الإجمالي
+        (showTotal ? 3 : 2): const FlexColumnWidth(2.0), // الملاحظة
+      },
+      children: [
+        TableRow(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.primary.withAlpha(24),
+          ),
+          children: [
+            const _TblHeader('الصنف'),
+            const _TblHeader('العدد'),
+            if (showTotal) const _TblHeader('الإجمالي'),
+            const _TblHeader('الملاحظة'),
+          ],
+        ),
+        ...items.map((item) {
+          final checked = controller.isItemPrepared(order.id, item);
+          final itemMod = mods?.matchForItem(item);
+          final noteStr = [
+            if (item.note != null && item.note!.trim().isNotEmpty) item.note!.trim(),
+            if (itemMod != null)
+              itemMod.type == 'added'
+                  ? 'مضاف'
+                  : itemMod.type == 'increased'
+                      ? 'زيادة'
+                      : 'إنقاص',
+          ].join(' • ');
+
+          return TableRow(
+            decoration: checked
+                ? BoxDecoration(color: const Color(0xFF16A34A).withAlpha(18))
+                : null,
+            children: [
+              InkWell(
+                onTap: showCheck ? () => controller.togglePreparedItem(order.id, item) : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  child: Row(
+                    children: [
+                      if (showCheck)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(end: 4),
+                          child: Icon(
+                            checked
+                                ? Icons.check_box_rounded
+                                : Icons.check_box_outline_blank_rounded,
+                            size: 16,
+                            color: checked ? const Color(0xFF16A34A) : theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      Expanded(
+                        child: Text(
+                          item.variantLabel != null && item.variantLabel!.isNotEmpty
+                              ? '${item.productName} (${item.variantLabel})'
+                              : item.productName,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            decoration: checked ? TextDecoration.lineThrough : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                child: Text(
+                  FinancialUtils.formatQuantity(item.quantity),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ),
+              if (showTotal)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                  child: Text(
+                    FinancialUtils.formatAmount(item.lineTotal, suffix: ''),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+                child: Text(
+                  noteStr.isEmpty ? '-' : noteStr,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: noteStr.isEmpty ? theme.colorScheme.outline : const Color(0xFFD97706),
+                    fontWeight: noteStr.isEmpty ? FontWeight.normal : FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          );
+        }),
+      ],
+    );
+  }
+
+  Widget _buildItemsList(BuildContext context, List<OrderItem> items, OrderModifications? mods) {
+    final theme = Theme.of(context);
+    return Column(
+      children: items.map((item) {
+        final checked = controller.isItemPrepared(order.id, item);
+        final itemMod = mods?.matchForItem(item);
+        return InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: settings.showInlinePrepCheckboxes
+              ? () => controller.togglePreparedItem(order.id, item)
+              : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (settings.showInlinePrepCheckboxes)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 8, top: 1),
+                    child: Icon(
+                      checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                      size: 20,
+                      color: checked ? const Color(0xFF16A34A) : theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.productName,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          decoration: checked ? TextDecoration.lineThrough : null,
+                        ),
+                      ),
+                      if (item.variantLabel != null && item.variantLabel!.isNotEmpty)
+                        Text(
+                          item.variantLabel!,
+                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.primary),
+                        ),
+                      if (item.note != null && item.note!.isNotEmpty)
+                        Text(
+                          '📌 ${item.note}',
+                          style: theme.textTheme.labelSmall?.copyWith(color: const Color(0xFFD97706)),
+                        ),
+                      if (itemMod != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: _ModTag(
+                            itemMod.type == 'added'
+                                ? '🆕 مضاف'
+                                : itemMod.type == 'increased'
+                                    ? '⬆️ زادت الكمية'
+                                    : '⬇️ نقصت الكمية',
+                            itemMod.type == 'added' ? const Color(0xFF16A34A) : const Color(0xFFD97706),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primary.withAlpha(24),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '×${FinancialUtils.formatQuantity(item.quantity)}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                    if (settings.showItemPrices) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        FinancialUtils.formatAmount(item.lineTotal, suffix: ''),
+                        style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 
@@ -551,6 +722,7 @@ class _RichOrderCard extends StatelessWidget {
     final mapUrl = TextLinkUtils.detectMapLink(combinedText);
     final otherUrls = TextLinkUtils.extractAllUrls(combinedText).where((u) => u != mapUrl).toList();
     final cleanNote = TextLinkUtils.stripUrls(order.orderNote);
+    final driverNote = (order.deliveryNotes ?? '').trim();
 
     final visibleItems = settings.showInlineItems
         ? (settings.maxInlineItems >= order.items.length
@@ -558,7 +730,6 @@ class _RichOrderCard extends StatelessWidget {
             : order.items.take(settings.maxInlineItems).toList())
         : <OrderItem>[];
     final hiddenItemsCount = order.items.length - visibleItems.length;
-
     final pad = settings.cardDensity == CardDensity.compact ? 12.0 : 14.0;
 
     return Card(
@@ -580,7 +751,7 @@ class _RichOrderCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Row 1: Order ID, Status, Mod Badge, Items Count, Due
+                // Header Row
                 Row(
                   children: [
                     Text(
@@ -629,6 +800,33 @@ class _RichOrderCard extends StatelessWidget {
                       ),
                     ],
                     const Spacer(),
+                    if (order.orderImages.isNotEmpty) ...[
+                      GestureDetector(
+                        onTap: () => OrderImageLightbox.show(
+                          context,
+                          images: order.orderImages,
+                          initialIndex: 0,
+                          activeBaseUrl: controller.apiClient.activeBaseUrl,
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0EA5E9).withAlpha(26),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFF0EA5E9).withAlpha(90)),
+                          ),
+                          child: Text(
+                            '📷 ${order.orderImages.length}',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF0284C7),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
                     if (totalItems > 0)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -662,7 +860,6 @@ class _RichOrderCard extends StatelessWidget {
 
                 const SizedBox(height: 8),
 
-                // Customer Name, Address, Phones
                 Row(
                   children: [
                     Icon(Icons.person_rounded, size: 18, color: theme.colorScheme.primary),
@@ -675,6 +872,41 @@ class _RichOrderCard extends StatelessWidget {
                     ),
                   ],
                 ),
+
+                // Optional Copyable Phone Number Row
+                if (settings.showCopyablePhone && phones.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: phones.map((p) {
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => TextLinkUtils.copyPhone(context, p),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerHighest.withAlpha(130),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.copy_rounded, size: 13),
+                              const SizedBox(width: 5),
+                              Text(
+                                p,
+                                textDirection: TextDirection.ltr,
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+
                 if (order.customerAddress.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Row(
@@ -696,7 +928,7 @@ class _RichOrderCard extends StatelessWidget {
                   ),
                 ],
 
-                // Quick Multi-Phone Call / WhatsApp / Map Buttons
+                // Quick Contact Buttons (Call, WhatsApp, optional SMS, Map, Links)
                 if (settings.showQuickContactButtons && (phones.isNotEmpty || mapUrl != null || otherUrls.isNotEmpty)) ...[
                   const SizedBox(height: 8),
                   Wrap(
@@ -719,6 +951,16 @@ class _RichOrderCard extends StatelessWidget {
                             message: 'مرحباً ${order.customerName}، معك مندوب التوصيل من لمسات منزلية بخصوص الطلب #${order.id}',
                           ),
                         ),
+                        if (settings.showSmsButton)
+                          _ActionPill(
+                            icon: Icons.sms_outlined,
+                            label: 'SMS',
+                            color: const Color(0xFF7C3AED),
+                            onTap: () => TextLinkUtils.sendSms(
+                              p,
+                              message: 'مرحباً ${order.customerName}، معك مندوب لمسات منزلية بخصوص الطلب #${order.id}',
+                            ),
+                          ),
                       ],
                       if (mapUrl != null)
                         _ActionPill(
@@ -738,7 +980,7 @@ class _RichOrderCard extends StatelessWidget {
                   ),
                 ],
 
-                // Notes inside card
+                // Order notes
                 if (settings.showOrderNotesInCard && cleanNote.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Container(
@@ -757,7 +999,29 @@ class _RichOrderCard extends StatelessWidget {
                   ),
                 ],
 
-                // Modifications Banner & Removed Items (Cloud Parity)
+                // Driver's own note for Manager
+                if (driverNote.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF4F46E5).withAlpha(22),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF4F46E5).withAlpha(80)),
+                    ),
+                    child: Text(
+                      '💬 ملاحظة المندوب للإدارة: $driverNote',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF4F46E5),
+                      ),
+                    ),
+                  ),
+                ],
+
+                // Modifications Banner
                 if (settings.showModificationsBanner && hasMod) ...[
                   const SizedBox(height: 8),
                   Container(
@@ -806,13 +1070,13 @@ class _RichOrderCard extends StatelessWidget {
                   ),
                 ],
 
-                // Inline Products List (Cloud Parity + Interactive Prep Checklist)
+                // Inline Products Basket (Table OR List mode!)
                 if (settings.showInlineItems && visibleItems.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Container(
-                    padding: const EdgeInsets.all(10),
+                    padding: const EdgeInsets.all(9),
                     decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerHighest.withAlpha(90),
+                      color: theme.colorScheme.surfaceContainerHighest.withAlpha(85),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: theme.colorScheme.outlineVariant.withAlpha(110)),
                     ),
@@ -820,11 +1084,32 @@ class _RichOrderCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              'الأصناف (تجهيز $prepCount/$totalItems)',
-                              style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.bold),
+                            Expanded(
+                              child: Text(
+                                'الأصناف (تجهيز $prepCount/$totalItems)',
+                                style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => controller.updateDisplaySettings(
+                                settings.copyWith(
+                                  itemsViewMode: settings.itemsViewMode == ItemsViewMode.table
+                                      ? ItemsViewMode.list
+                                      : ItemsViewMode.table,
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                child: Icon(
+                                  settings.itemsViewMode == ItemsViewMode.table
+                                      ? Icons.view_list_rounded
+                                      : Icons.table_chart_outlined,
+                                  size: 17,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
                             ),
                             if (settings.showInlinePrepCheckboxes)
                               InkWell(
@@ -833,7 +1118,7 @@ class _RichOrderCard extends StatelessWidget {
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                   child: Text(
-                                    prepCount >= totalItems ? 'إلغاء التجهيز' : 'تجهيز الكل ✓',
+                                    prepCount >= totalItems ? 'إلغاء الكل' : 'تجهيز الكل ✓',
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.bold,
@@ -845,117 +1130,17 @@ class _RichOrderCard extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        ...visibleItems.map((item) {
-                          final checked = controller.isItemPrepared(order.id, item);
-                          final itemMod = mods?.matchForItem(item);
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: settings.showInlinePrepCheckboxes
-                                ? () => controller.togglePreparedItem(order.id, item)
-                                : null,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  if (settings.showInlinePrepCheckboxes)
-                                    Padding(
-                                      padding: const EdgeInsetsDirectional.only(end: 8, top: 1),
-                                      child: Icon(
-                                        checked
-                                            ? Icons.check_box_rounded
-                                            : Icons.check_box_outline_blank_rounded,
-                                        size: 20,
-                                        color: checked
-                                            ? const Color(0xFF16A34A)
-                                            : theme.colorScheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          item.productName,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            decoration: checked ? TextDecoration.lineThrough : null,
-                                          ),
-                                        ),
-                                        if (item.variantLabel != null && item.variantLabel!.isNotEmpty)
-                                          Text(
-                                            item.variantLabel!,
-                                            style: theme.textTheme.labelSmall?.copyWith(
-                                              color: theme.colorScheme.primary,
-                                            ),
-                                          ),
-                                        if (item.note != null && item.note!.isNotEmpty)
-                                          Text(
-                                            '📌 ${item.note}',
-                                            style: theme.textTheme.labelSmall?.copyWith(
-                                              color: const Color(0xFFD97706),
-                                            ),
-                                          ),
-                                        if (itemMod != null)
-                                          Padding(
-                                            padding: const EdgeInsets.only(top: 2),
-                                            child: _ModTag(
-                                              itemMod.type == 'added'
-                                                  ? '🆕 مضاف'
-                                                  : itemMod.type == 'increased'
-                                                      ? '⬆️ زادت الكمية'
-                                                      : '⬇️ نقصت الكمية',
-                                              itemMod.type == 'added'
-                                                  ? const Color(0xFF16A34A)
-                                                  : const Color(0xFFD97706),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: theme.colorScheme.primary.withAlpha(24),
-                                          borderRadius: BorderRadius.circular(6),
-                                        ),
-                                        child: Text(
-                                          '×${FinancialUtils.formatQuantity(item.quantity)}',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.bold,
-                                            color: theme.colorScheme.primary,
-                                          ),
-                                        ),
-                                      ),
-                                      if (settings.showItemPrices) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          FinancialUtils.formatAmount(item.lineTotal, suffix: ''),
-                                          style: theme.textTheme.labelSmall?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }),
+                        if (settings.itemsViewMode == ItemsViewMode.table)
+                          _buildItemsTable(context, visibleItems, mods)
+                        else
+                          _buildItemsList(context, visibleItems, mods),
                         if (hiddenItemsCount > 0) ...[
-                          const Divider(height: 10),
+                          const SizedBox(height: 6),
                           Center(
                             child: Text(
                               '+$hiddenItemsCount أصناف إضافية — اضغط لعرض الفاتورة الكاملة',
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: 11.5,
                                 fontWeight: FontWeight.bold,
                                 color: theme.colorScheme.primary,
                               ),
@@ -967,37 +1152,13 @@ class _RichOrderCard extends StatelessWidget {
                   ),
                 ],
 
-                // Inline Order Images Thumbnails
+                // Inline Order Images (Base64 + Network + Relative path)
                 if (settings.showOrderImagesInCard && order.orderImages.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  SizedBox(
-                    height: 58,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: order.orderImages.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (ctx, i) {
-                        final fullUrl = controller.apiClient.resolveMediaUrl(order.orderImages[i]);
-                        return GestureDetector(
-                          onTap: () => _openLightbox(context, fullUrl),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: Image.network(
-                              fullUrl,
-                              width: 58,
-                              height: 58,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                width: 58,
-                                height: 58,
-                                color: theme.colorScheme.surfaceContainerHighest,
-                                child: const Icon(Icons.broken_image_outlined, size: 20),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                  OrderImagesStrip(
+                    images: order.orderImages,
+                    activeBaseUrl: controller.apiClient.activeBaseUrl,
+                    thumbSize: 64,
                   ),
                 ],
 
@@ -1049,42 +1210,48 @@ class _RichOrderCard extends StatelessWidget {
                   ),
                 ),
 
-                // Quick Status Update Buttons
+                // Quick Action Bar: ONLY تم التوصيل + فشل التوصيل + ملاحظة (no قيد التوصيل!)
                 if (settings.showQuickStatusButtons && !isFinal) ...[
                   const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
-                        child: FilledButton.tonal(
+                        flex: 3,
+                        child: FilledButton.icon(
                           style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 38),
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            backgroundColor: const Color(0xFF16A34A),
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
                           ),
-                          onPressed: () => _quickStatus(context, 'قيد التوصيل'),
-                          child: const Text('قيد التوصيل', style: TextStyle(fontSize: 12)),
+                          onPressed: () => _openDeliveryAction(context, 'تم التوصيل'),
+                          icon: const Icon(Icons.check_circle_outline, size: 17),
+                          label: const Text('تم التوصيل', style: TextStyle(fontSize: 12.5)),
                         ),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
-                        child: FilledButton(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF16A34A),
-                            minimumSize: const Size(0, 38),
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                        flex: 3,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFDC2626),
+                            side: const BorderSide(color: Color(0xFFDC2626)),
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
                           ),
-                          onPressed: () => _quickStatus(context, 'تم التوصيل'),
-                          child: const Text('تم التوصيل', style: TextStyle(fontSize: 12)),
+                          onPressed: () => _openDeliveryAction(context, 'فشل'),
+                          icon: const Icon(Icons.cancel_outlined, size: 17),
+                          label: const Text('فشل التوصيل', style: TextStyle(fontSize: 12.5)),
                         ),
                       ),
                       const SizedBox(width: 6),
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFFDC2626),
-                          minimumSize: const Size(0, 38),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                      IconButton.filledTonal(
+                        tooltip: 'إضافة ملاحظة للطلب',
+                        onPressed: () => AddNoteSheet.show(
+                          context,
+                          controller: controller,
+                          order: order,
                         ),
-                        onPressed: () => _quickStatus(context, 'فشل'),
-                        child: const Text('فشل', style: TextStyle(fontSize: 12)),
+                        icon: const Icon(Icons.edit_note_rounded, size: 22),
                       ),
                     ],
                   ),
@@ -1093,6 +1260,23 @@ class _RichOrderCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _TblHeader extends StatelessWidget {
+  final String text;
+  const _TblHeader(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
       ),
     );
   }

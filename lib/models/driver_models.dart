@@ -301,16 +301,37 @@ class DriverOrder {
 
   OrderModifications? get modifications => OrderModifications.tryParse(orderModificationsRaw);
 
+  static String _extractImageEntry(dynamic item) {
+    if (item == null) return '';
+    if (item is String) return item.trim();
+    if (item is Map) {
+      final v = item['url'] ?? item['src'] ?? item['data'] ?? item['image'] ?? item['path'];
+      return v == null ? '' : v.toString().trim();
+    }
+    return item.toString().trim();
+  }
+
   static List<String> _parseImages(dynamic raw) {
     if (raw == null) return [];
     if (raw is List) {
-      return raw.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+      return raw.map(_extractImageEntry).where((e) => e.isNotEmpty).toList();
     }
-    if (raw is String && raw.trim().isNotEmpty) {
+    if (raw is String) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) return [];
+      if (trimmed.startsWith('data:image') ||
+          trimmed.startsWith('http://') ||
+          trimmed.startsWith('https://') ||
+          trimmed.startsWith('/')) {
+        return [trimmed];
+      }
       try {
-        final decoded = jsonDecode(raw);
+        final decoded = jsonDecode(trimmed);
         if (decoded is List) {
-          return decoded.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+          return decoded.map(_extractImageEntry).where((e) => e.isNotEmpty).toList();
+        }
+        if (decoded is String && decoded.trim().isNotEmpty) {
+          return [decoded.trim()];
         }
       } catch (_) {}
     }
@@ -356,7 +377,7 @@ class DriverOrder {
       isMixedFlag: json['is_mixed'] == 1 || json['is_mixed'] == true,
       actualPaymentDetails: json['actual_payment_details'],
       orderNote: json['notes']?.toString() ?? json['order_note']?.toString(),
-      deliveryNotes: json['delivery_notes']?.toString(),
+      deliveryNotes: (json['driver_notes'] ?? json['driver_note'] ?? json['delivery_notes'])?.toString(),
       orderImages: _parseImages(json['order_images']),
       orderModificationsRaw: json['order_modifications'],
       items: itemsList,

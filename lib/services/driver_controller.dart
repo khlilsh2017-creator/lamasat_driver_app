@@ -689,6 +689,76 @@ class DriverController extends ChangeNotifier {
     }
   }
 
+  Future<ActionResult> addDriverNote({
+    required DriverOrder order,
+    required String note,
+  }) async {
+    final cleanNote = note.trim();
+    if (cleanNote.isEmpty) {
+      return const ActionResult(success: false, message: 'يرجى كتابة الملاحظة');
+    }
+
+    // Optimistic local save so driver sees it immediately
+    final idx = _orders.indexWhere((o) => o.id == order.id);
+    if (idx != -1) {
+      _orders[idx] = _orders[idx].copyWith(deliveryNotes: cleanNote);
+      await cache.saveOrders(_orders);
+      notifyListeners();
+    }
+
+    final opId = OfflineQueueService.generateOperationId('note');
+    final payload = {
+      'order_id': order.id,
+      'note': cleanNote,
+      'operation_id': opId,
+    };
+
+    if (apiClient.activeRoute == ActiveRoute.offline) {
+      await queue.enqueueAddNote(order.id, cleanNote, operationId: opId);
+      notifyListeners();
+      return const ActionResult(
+        success: true,
+        queuedOffline: true,
+        message: 'تم حفظ الملاحظة محلياً وستُرسل للإدارة فور عودة الاتصال',
+      );
+    }
+
+    try {
+      await apiClient.post('/driver/add-note', payload, operationId: opId);
+      await refreshOrders(silent: true);
+      return const ActionResult(
+        success: true,
+        message: 'تم حفظ وإرسال الملاحظة للإدارة بنجاح',
+      );
+    } on ApiException catch (e) {
+      if (e.statusCode == 404) {
+        return const ActionResult(
+          success: true,
+          queuedOffline: true,
+          message: 'تم حفظ الملاحظة محلياً (أضف مسار /driver/add-note في السيرفر لمزامنتها للمدير)',
+        );
+      }
+      if (e.isNetworkError) {
+        await queue.enqueueAddNote(order.id, cleanNote, operationId: opId);
+        notifyListeners();
+        return const ActionResult(
+          success: true,
+          queuedOffline: true,
+          message: 'تم حفظ الملاحظة في طابور المزامنة المحلي',
+        );
+      }
+      return ActionResult(success: false, message: e.message);
+    } catch (_) {
+      await queue.enqueueAddNote(order.id, cleanNote, operationId: opId);
+      notifyListeners();
+      return const ActionResult(
+        success: true,
+        queuedOffline: true,
+        message: 'تم حفظ الملاحظة في طابور المزامنة المحلي',
+      );
+    }
+  }
+
   Future<ActionResult> confirmReturnRequest(ReturnRequest req) async {
     final opId = OfflineQueueService.generateOperationId('ret');
     final payload = {

@@ -60,28 +60,13 @@ class OfflineQueueService extends ChangeNotifier {
     await prefs.setString(_keyQueue, jsonEncode(_queue.map((e) => e.toJson()).toList()));
   }
 
-  bool hasPendingForOrder(int orderId) {
-    return _queue.any(
-      (op) => op.type == 'update_delivery' && parseInt(op.payload['order_id']) == orderId,
-    );
-  }
-
-  bool hasPendingForReturn(int returnId) {
-    return _queue.any(
-      (op) => op.type == 'confirm_return' && parseInt(op.payload['return_id']) == returnId,
-    );
-  }
-
   Future<OfflineOperation> enqueueDeliveryUpdate(Map<String, dynamic> payload) async {
     final opId = (payload['operation_id']?.toString().trim().isNotEmpty == true)
         ? payload['operation_id'].toString().trim()
         : generateOperationId('del');
 
-    // Prevent duplicate enqueue with same operationId
     final existingIndex = _queue.indexWhere((o) => o.operationId == opId);
-    if (existingIndex != -1) {
-      return _queue[existingIndex];
-    }
+    if (existingIndex != -1) return _queue[existingIndex];
 
     final enrichedPayload = Map<String, dynamic>.from(payload)..['operation_id'] = opId;
     final op = OfflineOperation(
@@ -106,9 +91,7 @@ class OfflineQueueService extends ChangeNotifier {
           o.operationId == opId ||
           (o.type == 'confirm_return' && parseInt(o.payload['return_id']) == returnId),
     );
-    if (existingIndex != -1) {
-      return _queue[existingIndex];
-    }
+    if (existingIndex != -1) return _queue[existingIndex];
 
     final op = OfflineOperation(
       operationId: opId,
@@ -125,22 +108,40 @@ class OfflineQueueService extends ChangeNotifier {
     return op;
   }
 
+  Future<OfflineOperation> enqueueAddNote(int orderId, String note, {String? operationId}) async {
+    final opId = (operationId != null && operationId.trim().isNotEmpty)
+        ? operationId.trim()
+        : generateOperationId('note');
+
+    final op = OfflineOperation(
+      operationId: opId,
+      type: 'add_note',
+      payload: {
+        'order_id': orderId,
+        'note': note.trim(),
+        'operation_id': opId,
+      },
+      createdAt: DateTime.now(),
+    );
+    _queue.add(op);
+    await _persist();
+    notifyListeners();
+    return op;
+  }
+
   Future<void> removeOperation(String operationId) async {
     _queue.removeWhere((op) => op.operationId == operationId);
     await _persist();
     notifyListeners();
   }
 
-  /// Apply queued local updates on top of server orders so UI stays consistent until synced.
   List<DriverOrder> overlayOnOrders(List<DriverOrder> orders) {
     if (_queue.isEmpty) return orders;
-    final deliveryOps = _queue.where((op) => op.type == 'update_delivery').toList();
-    if (deliveryOps.isEmpty) return orders;
 
     return orders.map((order) {
       DriverOrder current = order;
-      for (final op in deliveryOps) {
-        if (parseInt(op.payload['order_id']) == order.id) {
+      for (final op in _queue) {
+        if (op.type == 'update_delivery' && parseInt(op.payload['order_id']) == order.id) {
           final rawStatus = (op.payload['delivery_status'] ?? '').toString();
           final mappedStatus = rawStatus == 'تم التوصيل'
               ? 'تم التسليم'
@@ -155,6 +156,14 @@ class OfflineQueueService extends ChangeNotifier {
             deliveryNotes: op.payload['notes']?.toString(),
             hasPendingSync: true,
           );
+        } else if (op.type == 'add_note' && parseInt(op.payload['order_id']) == order.id) {
+          final note = (op.payload['note'] ?? '').toString().trim();
+          if (note.isNotEmpty) {
+            current = current.copyWith(
+              deliveryNotes: note,
+              hasPendingSync: true,
+            );
+          }
         }
       }
       return current;
@@ -177,7 +186,6 @@ class OfflineQueueService extends ChangeNotifier {
     }).toList();
   }
 
-  /// FIFO synchronization with atomic X-Offline-Operation-Id header & 409/idempotency safety.
   Future<SyncRunResult> syncAllFifo() async {
     if (_isSyncing || _queue.isEmpty) {
       return SyncRunResult(syncedCount: 0, failedCount: 0, remainingCount: _queue.length);
@@ -190,12 +198,13 @@ class OfflineQueueService extends ChangeNotifier {
     int failed = 0;
 
     try {
-      // Process strictly in FIFO order; stop on network drop to preserve order
       while (_queue.isNotEmpty) {
         final op = _queue.first;
         final endpoint = op.type == 'confirm_return'
             ? '/driver/confirm-return'
-            : '/driver/update-delivery';
+            : op.type == 'add_note'
+                ? '/driver/add-note'
+                : '/driver/update-delivery';
 
         try {
           await apiClient.post(
@@ -208,7 +217,6 @@ class OfflineQueueService extends ChangeNotifier {
           await _persist();
           notifyListeners();
         } on ApiException catch (e) {
-          // 409 Conflict means the order/return was already finalized on the server
           if (e.statusCode == 409) {
             _queue.removeAt(0);
             synced++;
@@ -216,7 +224,6 @@ class OfflineQueueService extends ChangeNotifier {
             notifyListeners();
             continue;
           }
-          // Network or timeout error: keep in queue and stop FIFO loop until connection stabilizes
           _queue[0] = op.copyWith(
             retryCount: op.retryCount + 1,
             lastError: e.message,

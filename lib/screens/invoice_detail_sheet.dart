@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import '../models/display_settings.dart';
 import '../models/driver_models.dart';
 import '../services/driver_controller.dart';
 import '../utils/financial_utils.dart';
 import '../utils/text_link_utils.dart';
+import '../widgets/order_images_strip.dart';
+import 'add_note_sheet.dart';
 import 'delivery_update_sheet.dart';
 
 class InvoiceDetailSheet extends StatefulWidget {
@@ -56,40 +59,118 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
     }
   }
 
-  void _openImageLightbox(String url) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(12),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.5,
-              child: Center(
-                child: Image.network(
-                  url,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('تعذر تحميل الصورة', style: TextStyle(color: Colors.white)),
-                  ),
-                ),
-              ),
+
+  Widget _buildItemsTable(BuildContext context, DriverOrder order, OrderModifications? mods) {
+    final theme = Theme.of(context);
+    return Table(
+      border: TableBorder.all(
+        color: theme.colorScheme.outlineVariant,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      columnWidths: const {
+        0: FlexColumnWidth(3.3),
+        1: FlexColumnWidth(1.1),
+        2: FlexColumnWidth(1.6),
+        3: FlexColumnWidth(2.0),
+      },
+      children: [
+        TableRow(
+          decoration: BoxDecoration(color: theme.colorScheme.primary.withAlpha(28)),
+          children: const [
+            Padding(
+              padding: EdgeInsets.all(7),
+              child: Text('اسم الصنف', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
             ),
-            Positioned(
-              top: 8,
-              left: 8,
-              child: IconButton.filled(
-                style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.close, color: Colors.white),
-              ),
+            Padding(
+              padding: EdgeInsets.all(7),
+              child: Text('العدد', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+            ),
+            Padding(
+              padding: EdgeInsets.all(7),
+              child: Text('الإجمالي', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+            ),
+            Padding(
+              padding: EdgeInsets.all(7),
+              child: Text('الملاحظة', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
             ),
           ],
         ),
-      ),
+        ...order.items.map((item) {
+          final checked = widget.controller.isItemPrepared(order.id, item);
+          final mod = mods?.matchForItem(item);
+          final noteStr = [
+            if (item.note != null && item.note!.trim().isNotEmpty) item.note!.trim(),
+            if (mod != null)
+              mod.type == 'added'
+                  ? 'مضاف'
+                  : mod.type == 'increased'
+                      ? 'زيادة'
+                      : 'إنقاص',
+          ].join(' • ');
+
+          return TableRow(
+            decoration: checked ? BoxDecoration(color: const Color(0xFF16A34A).withAlpha(20)) : null,
+            children: [
+              InkWell(
+                onTap: () => widget.controller.togglePreparedItem(order.id, item),
+                child: Padding(
+                  padding: const EdgeInsets.all(7),
+                  child: Row(
+                    children: [
+                      Icon(
+                        checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                        size: 18,
+                        color: checked ? const Color(0xFF16A34A) : theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          item.variantLabel != null && item.variantLabel!.isNotEmpty
+                              ? '${item.productName} (${item.variantLabel})'
+                              : item.productName,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            decoration: checked ? TextDecoration.lineThrough : null,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(6),
+                child: Text(
+                  FinancialUtils.formatQuantity(item.quantity),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.bold, color: theme.colorScheme.primary),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(6),
+                child: Text(
+                  FinancialUtils.formatAmount(item.lineTotal, suffix: ''),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(6),
+                child: Text(
+                  noteStr.isEmpty ? '-' : noteStr,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: noteStr.isEmpty ? theme.colorScheme.outline : const Color(0xFFD97706),
+                    fontWeight: noteStr.isEmpty ? FontWeight.normal : FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          );
+        }),
+      ],
     );
   }
 
@@ -104,9 +185,9 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
         }
 
         final theme = Theme.of(context);
+        final settings = widget.controller.displaySettings;
         final due = FinancialUtils.getOrderDueAmount(order);
         final prepaid = FinancialUtils.getOrderPrepaidAmount(order);
-        final deliveryFeeDue = FinancialUtils.getDeliveryFeeDue(order);
         final statusColor = FinancialUtils.statusColor(order.status);
         final isFinal = FinancialUtils.isFinalStatus(order.status);
 
@@ -115,8 +196,10 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
         final prepProgress = totalItems > 0 ? preparedCount / totalItems : 0.0;
         final mods = order.modifications;
 
+        final phones = TextLinkUtils.splitPhones(order.customerPhone);
         final noteUrls = TextLinkUtils.extractAllUrls(order.orderNote);
         final cleanNote = TextLinkUtils.stripUrls(order.orderNote);
+        final driverNote = (order.deliveryNotes ?? '').trim();
         final addressMapLink = TextLinkUtils.detectMapLink(order.customerAddress) ??
             TextLinkUtils.detectMapLink(order.orderNote);
 
@@ -185,7 +268,6 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  // Customer card
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
@@ -204,14 +286,18 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                               ),
                             ],
                           ),
-                          if (order.customerPhone.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                const Icon(Icons.phone_outlined, size: 18),
-                                const SizedBox(width: 8),
-                                Text(order.customerPhone, textDirection: TextDirection.ltr),
-                              ],
+                          if (phones.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: phones.map((p) {
+                                return ActionChip(
+                                  avatar: const Icon(Icons.copy_rounded, size: 15),
+                                  label: Text(p, textDirection: TextDirection.ltr),
+                                  onPressed: () => TextLinkUtils.copyPhone(context, p),
+                                );
+                              }).toList(),
                             ),
                           ],
                           if (order.customerAddress.isNotEmpty) ...[
@@ -230,21 +316,30 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              if (order.customerPhone.isNotEmpty)
+                              for (final p in phones) ...[
                                 FilledButton.tonalIcon(
-                                  onPressed: () => TextLinkUtils.callPhone(order.customerPhone),
+                                  onPressed: () => TextLinkUtils.callPhone(p),
                                   icon: const Icon(Icons.call_rounded, size: 18),
-                                  label: const Text('اتصال'),
+                                  label: Text(phones.length > 1 ? p : 'اتصال'),
                                 ),
-                              if (order.customerPhone.isNotEmpty)
                                 FilledButton.tonalIcon(
                                   onPressed: () => TextLinkUtils.openWhatsApp(
-                                    order.customerPhone,
+                                    p,
                                     message: 'مرحباً ${order.customerName}، معك مندوب التوصيل من لمسات منزلية بخصوص الطلب #${order.id}',
                                   ),
                                   icon: const Icon(Icons.chat_rounded, size: 18),
                                   label: const Text('واتساب'),
                                 ),
+                                if (settings.showSmsButton)
+                                  FilledButton.tonalIcon(
+                                    onPressed: () => TextLinkUtils.sendSms(
+                                      p,
+                                      message: 'مرحباً ${order.customerName}، معك مندوب لمسات منزلية بخصوص الطلب #${order.id}',
+                                    ),
+                                    icon: const Icon(Icons.sms_outlined, size: 18),
+                                    label: const Text('SMS'),
+                                  ),
+                              ],
                               if (addressMapLink != null)
                                 FilledButton.tonalIcon(
                                   onPressed: () => TextLinkUtils.openExternalUrl(addressMapLink),
@@ -258,7 +353,6 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                     ),
                   ),
 
-                  // Order notes & links
                   if (cleanNote.isNotEmpty || noteUrls.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     Card(
@@ -300,65 +394,40 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                     ),
                   ],
 
-                  // Order images lightbox strip
+                  // Driver's note card + quick edit
+                  const SizedBox(height: 12),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.edit_note_rounded, color: Color(0xFF4F46E5)),
+                      title: const Text('ملاحظة المندوب للإدارة', style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text(
+                        driverNote.isEmpty
+                            ? 'اضغط لإضافة ملاحظة قبل الإتمام (مثلاً: نقص صنف أو تعديل)'
+                            : driverNote,
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => AddNoteSheet.show(
+                        context,
+                        controller: widget.controller,
+                        order: order,
+                      ),
+                    ),
+                  ),
+
                   if (order.orderImages.isNotEmpty) ...[
                     const SizedBox(height: 12),
                     Card(
                       child: Padding(
                         padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'صور الموديلات المطلوبة (${order.orderImages.length})',
-                                  style: const TextStyle(fontWeight: FontWeight.bold),
-                                ),
-                                Text(
-                                  'انقر للتكبير',
-                                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            SizedBox(
-                              height: 76,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: order.orderImages.length,
-                                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                                itemBuilder: (_, i) {
-                                  final fullUrl = widget.controller.apiClient.resolveMediaUrl(order.orderImages[i]);
-                                  return GestureDetector(
-                                    onTap: () => _openImageLightbox(fullUrl),
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(10),
-                                      child: Image.network(
-                                        fullUrl,
-                                        width: 76,
-                                        height: 76,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) => Container(
-                                          width: 76,
-                                          height: 76,
-                                          color: theme.colorScheme.surfaceContainerHighest,
-                                          child: const Icon(Icons.broken_image_outlined),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
+                        child: OrderImagesStrip(
+                          images: order.orderImages,
+                          activeBaseUrl: widget.controller.apiClient.activeBaseUrl,
+                          thumbSize: 64,
                         ),
                       ),
                     ),
                   ],
 
-                  // Modifications alert
                   if (mods != null && mods.hasChanges) ...[
                     const SizedBox(height: 12),
                     Container(
@@ -383,7 +452,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                     ),
                   ],
 
-                  // Preparation Checklist
+                  // Preparation Checklist (Table or List)
                   const SizedBox(height: 12),
                   Card(
                     child: Padding(
@@ -392,11 +461,30 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                'قائمة تجهيز الأصناف ($preparedCount / $totalItems)',
-                                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                              Expanded(
+                                child: Text(
+                                  'قائمة تجهيز الأصناف ($preparedCount / $totalItems)',
+                                  style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: settings.itemsViewMode == ItemsViewMode.table
+                                    ? 'عرض كقائمة'
+                                    : 'عرض كجدول',
+                                onPressed: () => widget.controller.updateDisplaySettings(
+                                  settings.copyWith(
+                                    itemsViewMode: settings.itemsViewMode == ItemsViewMode.table
+                                        ? ItemsViewMode.list
+                                        : ItemsViewMode.table,
+                                  ),
+                                ),
+                                icon: Icon(
+                                  settings.itemsViewMode == ItemsViewMode.table
+                                      ? Icons.view_list_rounded
+                                      : Icons.table_chart_outlined,
+                                  size: 20,
+                                ),
                               ),
                               if (totalItems > 0)
                                 TextButton(
@@ -408,10 +496,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                           if (totalItems > 0) ...[
                             ClipRRect(
                               borderRadius: BorderRadius.circular(6),
-                              child: LinearProgressIndicator(
-                                value: prepProgress,
-                                minHeight: 7,
-                              ),
+                              child: LinearProgressIndicator(value: prepProgress, minHeight: 7),
                             ),
                             const SizedBox(height: 10),
                           ],
@@ -425,6 +510,8 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                               padding: EdgeInsets.symmetric(vertical: 12),
                               child: Text('لا توجد أصناف مسجلة لهذا الطلب'),
                             )
+                          else if (settings.itemsViewMode == ItemsViewMode.table)
+                            _buildItemsTable(context, order, mods)
                           else
                             ...order.items.map((item) {
                               final checked = widget.controller.isItemPrepared(order.id, item);
@@ -476,7 +563,6 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                     ),
                   ),
 
-                  // Financial breakdown card
                   const SizedBox(height: 12),
                   Card(
                     child: Padding(
@@ -518,6 +604,7 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                   children: [
                     Expanded(
                       child: FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
                         onPressed: () async {
                           final updated = await DeliveryUpdateSheet.show(
                             context,
@@ -530,7 +617,29 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                           }
                         },
                         icon: const Icon(Icons.check_circle_outline),
-                        label: const Text('تحديث حالة التوصيل والتحصيل'),
+                        label: const Text('تم التوصيل'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFDC2626),
+                          side: const BorderSide(color: Color(0xFFDC2626)),
+                        ),
+                        onPressed: () async {
+                          final updated = await DeliveryUpdateSheet.show(
+                            context,
+                            controller: widget.controller,
+                            order: order,
+                            initialStatus: 'فشل',
+                          );
+                          if (updated == true && context.mounted) {
+                            Navigator.of(context).pop();
+                          }
+                        },
+                        icon: const Icon(Icons.cancel_outlined),
+                        label: const Text('فشل التوصيل'),
                       ),
                     ),
                   ],

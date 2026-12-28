@@ -147,8 +147,8 @@ class DisplaySettingsScreen extends StatelessWidget {
               ),
 
               const SizedBox(height: 18),
-              // 2. Layout & Sort
-              _SectionTitle(icon: Icons.view_agenda_outlined, title: 'نمط عرض البطاقات والترتيب'),
+              // 2. Layout, Items Table/List & Sort
+              _SectionTitle(icon: Icons.view_agenda_outlined, title: 'نمط عرض البطاقات وسلة الأصناف'),
               const SizedBox(height: 8),
               Card(
                 child: Padding(
@@ -156,6 +156,29 @@ class DisplaySettingsScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      const Text('طريقة عرض سلة الأصناف', style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: SegmentedButton<ItemsViewMode>(
+                          segments: const [
+                            ButtonSegment(
+                              value: ItemsViewMode.table,
+                              label: Text('جدول منظم'),
+                              icon: Icon(Icons.table_chart_outlined, size: 16),
+                            ),
+                            ButtonSegment(
+                              value: ItemsViewMode.list,
+                              label: Text('قائمة'),
+                              icon: Icon(Icons.view_list_outlined, size: 16),
+                            ),
+                          ],
+                          selected: {s.itemsViewMode},
+                          onSelectionChanged: (v) =>
+                              controller.updateDisplaySettings(s.copyWith(itemsViewMode: v.first)),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
                       const Text('كثافة بطاقة الطلب', style: TextStyle(fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
                       SizedBox(
@@ -237,66 +260,83 @@ class DisplaySettingsScreen extends StatelessWidget {
               ),
 
               const SizedBox(height: 18),
-              // 3. Dashboard & Card Elements Toggles
-              _SectionTitle(icon: Icons.tune_rounded, title: 'إظهار وإخفاء عناصر الشاشة الرئيسية'),
+              // 3. Contact & Phone options
+              _SectionTitle(icon: Icons.contact_phone_outlined, title: 'خيارات التواصل والهاتف'),
               const SizedBox(height: 8),
               Card(
                 child: Column(
                   children: [
                     SwitchListTile(
-                      title: const Text('بطاقة الرصيد الكلي العلوية'),
-                      subtitle: const Text('المبلغ المستحق للمحل وآخر تسوية'),
-                      value: s.showBalanceCard,
-                      onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showBalanceCard: v)),
+                      title: const Text('إظهار رقم الهاتف قابلاً للنسخ'),
+                      subtitle: const Text('عرض الرقم مع زر نسخ فوري بضغطة واحدة'),
+                      value: s.showCopyablePhone,
+                      onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showCopyablePhone: v)),
                     ),
                     const Divider(height: 1),
                     SwitchListTile(
-                      title: const Text('شبكة الإحصائيات السريعة (4 بطاقات)'),
-                      subtitle: const Text('إجمالي الطلبات، الرسوم، المحصّل، المدفوع للمحل'),
-                      value: s.showDashboardStatsGrid,
-                      onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showDashboardStatsGrid: v)),
+                      title: const Text('إظهار زر رسائل SMS العادية'),
+                      subtitle: const Text('إرسال رسالة نصية مباشرة للعميل بجانب الاتصال وواتساب'),
+                      value: s.showSmsButton,
+                      onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showSmsButton: v)),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      title: const Text('أزرار الاتصال وواتساب السريعة'),
+                      subtitle: const Text('يدعم تعدد أرقام الهواتف لكل عميل'),
+                      value: s.showQuickContactButtons,
+                      onChanged: (v) =>
+                          controller.updateDisplaySettings(s.copyWith(showQuickContactButtons: v)),
                     ),
                   ],
                 ),
               ),
 
               const SizedBox(height: 18),
-              _SectionTitle(icon: Icons.checklist_rtl_rounded, title: 'عناصر بطاقة الطلب والمنتجات'),
+              // 4. Dashboard Toggles
+              _SectionTitle(icon: Icons.tune_rounded, title: 'عناصر الشاشة الرئيسية والبطاقات'),
               const SizedBox(height: 8),
               Card(
                 child: Column(
                   children: [
                     SwitchListTile(
-                      title: const Text('عرض قائمة المنتجات داخل البطاقة'),
-                      subtitle: const Text('إظهار الأصناف والكميات مباشرة دون فتح الفاتورة'),
+                      title: const Text('بطاقة الرصيد الكلي العلوية'),
+                      value: s.showBalanceCard,
+                      onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showBalanceCard: v)),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      title: const Text('شبكة الإحصائيات السريعة (4 بطاقات)'),
+                      value: s.showDashboardStatsGrid,
+                      onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showDashboardStatsGrid: v)),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      title: const Text('عرض سلة المنتجات داخل البطاقة'),
                       value: s.showInlineItems,
                       onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showInlineItems: v)),
                     ),
                     const Divider(height: 1),
                     SwitchListTile(
                       title: const Text('مربعات تجهيز الأصناف داخل البطاقة'),
-                      subtitle: const Text('تأشير الأصناف الجاهزة مباشرة من قائمة الطلبات'),
                       value: s.showInlinePrepCheckboxes,
                       onChanged: (v) =>
                           controller.updateDisplaySettings(s.copyWith(showInlinePrepCheckboxes: v)),
                     ),
                     const Divider(height: 1),
                     SwitchListTile(
-                      title: const Text('إظهار أسعار الأصناف الفردية'),
+                      title: const Text('إظهار الإجمالي/الأسعار في الأصناف'),
                       value: s.showItemPrices,
                       onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showItemPrices: v)),
                     ),
                     const Divider(height: 1),
                     SwitchListTile(
                       title: const Text('إظهار صور الطلب المصغرة'),
-                      subtitle: const Text('مع إمكانية النقر للتكبير الفوري'),
                       value: s.showOrderImagesInCard,
                       onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showOrderImagesInCard: v)),
                     ),
                     const Divider(height: 1),
                     SwitchListTile(
                       title: const Text('إظهار تنبيهات تعديلات الطلب'),
-                      subtitle: const Text('الأصناف المضافة والمعدلة والملغية'),
                       value: s.showModificationsBanner,
                       onChanged: (v) =>
                           controller.updateDisplaySettings(s.copyWith(showModificationsBanner: v)),
@@ -309,16 +349,8 @@ class DisplaySettingsScreen extends StatelessWidget {
                     ),
                     const Divider(height: 1),
                     SwitchListTile(
-                      title: const Text('أزرار الاتصال وواتساب السريعة'),
-                      subtitle: const Text('يدعم تعدد أرقام الهواتف لكل عميل'),
-                      value: s.showQuickContactButtons,
-                      onChanged: (v) =>
-                          controller.updateDisplaySettings(s.copyWith(showQuickContactButtons: v)),
-                    ),
-                    const Divider(height: 1),
-                    SwitchListTile(
-                      title: const Text('أزرار تحديث الحالة المباشرة في البطاقة'),
-                      subtitle: const Text('قيد التوصيل / تم التوصيل / فشل'),
+                      title: const Text('أزرار التوصيل السريعة في البطاقة'),
+                      subtitle: const Text('تم التوصيل / فشل التوصيل / إضافة ملاحظة'),
                       value: s.showQuickStatusButtons,
                       onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showQuickStatusButtons: v)),
                     ),

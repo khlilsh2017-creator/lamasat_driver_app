@@ -3,6 +3,8 @@ import '../models/driver_models.dart';
 import '../services/driver_controller.dart';
 import '../utils/financial_utils.dart';
 import '../utils/text_link_utils.dart';
+import '../widgets/order_images_strip.dart';
+import 'add_note_sheet.dart';
 import 'delivery_update_sheet.dart';
 import 'invoice_detail_sheet.dart';
 
@@ -30,8 +32,8 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
     super.dispose();
   }
 
-  Future<void> _quickStatus(DriverOrder order, String status) async {
-    if (status == 'تم التوصيل' && FinancialUtils.getOrderDueAmount(order) > 0) {
+  Future<void> _quickDeliver(DriverOrder order) async {
+    if (FinancialUtils.getOrderDueAmount(order) > 0) {
       await DeliveryUpdateSheet.show(
         context,
         controller: widget.controller,
@@ -43,10 +45,11 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
 
     final res = await widget.controller.submitDeliveryUpdate(
       order: order,
-      deliveryStatus: status,
-      paymentMethod: order.paymentMethod,
+      deliveryStatus: 'تم التوصيل',
+      paymentMethod: 'نقدي',
       cashCollected: 0,
       walletCollected: 0,
+      notes: order.deliveryNotes ?? '',
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -64,6 +67,7 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
     return AnimatedBuilder(
       animation: widget.controller,
       builder: (context, _) {
+        final settings = widget.controller.displaySettings;
         final orders = widget.initialOrders != null
             ? widget.controller.allOrders
                 .where((o) => widget.initialOrders!.any((init) => init.id == o.id))
@@ -111,6 +115,7 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                         itemBuilder: (context, index) {
                           final order = orders[index];
                           final due = FinancialUtils.getOrderDueAmount(order);
+                          final phones = TextLinkUtils.splitPhones(order.customerPhone);
                           final mapUrl = TextLinkUtils.detectMapLink(order.customerAddress) ??
                               TextLinkUtils.detectMapLink(order.orderNote);
                           final prepCount = widget.controller.getPreparedCount(order);
@@ -157,9 +162,20 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                       order.customerName,
                                       style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                                     ),
-                                    if (order.customerPhone.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(order.customerPhone, textDirection: TextDirection.ltr),
+                                    if (settings.showCopyablePhone && phones.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        children: phones
+                                            .map(
+                                              (p) => ActionChip(
+                                                avatar: const Icon(Icons.copy_rounded, size: 14),
+                                                label: Text(p, textDirection: TextDirection.ltr),
+                                                onPressed: () => TextLinkUtils.copyPhone(context, p),
+                                              ),
+                                            )
+                                            .toList(),
+                                      ),
                                     ],
                                     if (order.customerAddress.isNotEmpty) ...[
                                       const SizedBox(height: 6),
@@ -188,7 +204,7 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                       child: Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          const Text('المطلوب تحصيله:', style: TextStyle(fontWeight: FontWeight.w600)),
+                                          const Text('المطلوب تحصيله (نقدي):', style: TextStyle(fontWeight: FontWeight.w600)),
                                           Text(
                                             FinancialUtils.formatAmount(due),
                                             style: theme.textTheme.titleLarge?.copyWith(
@@ -211,7 +227,7 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                             orderId: order.id,
                                           ),
                                           icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                                          label: const Text('التفاصيل والتجهيز'),
+                                          label: const Text('التفاصيل والجدول'),
                                         ),
                                       ],
                                     ),
@@ -220,18 +236,24 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                       spacing: 8,
                                       runSpacing: 8,
                                       children: [
-                                        if (order.customerPhone.isNotEmpty)
+                                        for (final p in phones) ...[
                                           OutlinedButton.icon(
-                                            onPressed: () => TextLinkUtils.callPhone(order.customerPhone),
+                                            onPressed: () => TextLinkUtils.callPhone(p),
                                             icon: const Icon(Icons.call_rounded, size: 18),
                                             label: const Text('اتصال'),
                                           ),
-                                        if (order.customerPhone.isNotEmpty)
                                           OutlinedButton.icon(
-                                            onPressed: () => TextLinkUtils.openWhatsApp(order.customerPhone),
+                                            onPressed: () => TextLinkUtils.openWhatsApp(p),
                                             icon: const Icon(Icons.chat_rounded, size: 18),
                                             label: const Text('واتساب'),
                                           ),
+                                          if (settings.showSmsButton)
+                                            OutlinedButton.icon(
+                                              onPressed: () => TextLinkUtils.sendSms(p),
+                                              icon: const Icon(Icons.sms_outlined, size: 18),
+                                              label: const Text('SMS'),
+                                            ),
+                                        ],
                                         if (mapUrl != null)
                                           OutlinedButton.icon(
                                             onPressed: () => TextLinkUtils.openExternalUrl(mapUrl),
@@ -240,41 +262,56 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                           ),
                                       ],
                                     ),
+                                    if (order.orderImages.isNotEmpty) ...[
+                                      const SizedBox(height: 12),
+                                      OrderImagesStrip(
+                                        images: order.orderImages,
+                                        activeBaseUrl: widget.controller.apiClient.activeBaseUrl,
+                                        thumbSize: 64,
+                                      ),
+                                    ],
                                     const Spacer(),
                                     const Divider(height: 20),
                                     Row(
                                       children: [
                                         Expanded(
-                                          child: FilledButton.tonal(
-                                            onPressed: () => _quickStatus(order, 'قيد التوصيل'),
-                                            child: const Text('قيد التوصيل'),
+                                          child: FilledButton.icon(
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor: const Color(0xFF16A34A),
+                                            ),
+                                            onPressed: () => _quickDeliver(order),
+                                            icon: const Icon(Icons.check_circle_outline, size: 18),
+                                            label: const Text('تم التوصيل'),
                                           ),
                                         ),
                                         const SizedBox(width: 8),
                                         Expanded(
-                                          child: FilledButton(
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor: const Color(0xFF16A34A),
+                                          child: OutlinedButton.icon(
+                                            style: OutlinedButton.styleFrom(
+                                              foregroundColor: const Color(0xFFDC2626),
+                                              side: const BorderSide(color: Color(0xFFDC2626)),
                                             ),
-                                            onPressed: () => _quickStatus(order, 'تم التوصيل'),
-                                            child: const Text('تم التوصيل'),
+                                            onPressed: () => DeliveryUpdateSheet.show(
+                                              context,
+                                              controller: widget.controller,
+                                              order: order,
+                                              initialStatus: 'فشل',
+                                            ),
+                                            icon: const Icon(Icons.cancel_outlined, size: 18),
+                                            label: const Text('فشل التوصيل'),
                                           ),
                                         ),
                                       ],
                                     ),
                                     const SizedBox(height: 8),
-                                    OutlinedButton.icon(
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: const Color(0xFFDC2626),
-                                      ),
-                                      onPressed: () => DeliveryUpdateSheet.show(
+                                    FilledButton.tonalIcon(
+                                      onPressed: () => AddNoteSheet.show(
                                         context,
                                         controller: widget.controller,
                                         order: order,
-                                        initialStatus: 'فشل',
                                       ),
-                                      icon: const Icon(Icons.cancel_outlined, size: 18),
-                                      label: const Text('تسجيل فشل التسليم'),
+                                      icon: const Icon(Icons.edit_note_rounded, size: 18),
+                                      label: const Text('إضافة ملاحظة للطلب (للإدارة)'),
                                     ),
                                   ],
                                 ),

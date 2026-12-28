@@ -13,6 +13,11 @@ enum OrderSortMode {
   activeFirst, // النشطة أولاً
 }
 
+enum ItemsViewMode {
+  list,  // قائمة بطاقات
+  table, // جدول (الصنف | العدد | الإجمالي | الملاحظة)
+}
+
 class AccentPreset {
   final String key;
   final String label;
@@ -40,6 +45,7 @@ class AccentPreset {
 class DisplaySettings {
   final CardDensity cardDensity;
   final OrderSortMode sortMode;
+  final ItemsViewMode itemsViewMode;
   final double fontScale;
   final String accentKey;
   final bool showBalanceCard;
@@ -51,6 +57,8 @@ class DisplaySettings {
   final bool showOrderImagesInCard;
   final bool showOrderNotesInCard;
   final bool showQuickContactButtons;
+  final bool showSmsButton;
+  final bool showCopyablePhone;
   final bool showQuickStatusButtons;
   final bool showModificationsBanner;
   final bool showOrderDate;
@@ -58,6 +66,7 @@ class DisplaySettings {
   const DisplaySettings({
     this.cardDensity = CardDensity.detailed,
     this.sortMode = OrderSortMode.newest,
+    this.itemsViewMode = ItemsViewMode.table,
     this.fontScale = 1.0,
     this.accentKey = 'blue',
     this.showBalanceCard = true,
@@ -69,6 +78,8 @@ class DisplaySettings {
     this.showOrderImagesInCard = true,
     this.showOrderNotesInCard = true,
     this.showQuickContactButtons = true,
+    this.showSmsButton = true,
+    this.showCopyablePhone = true,
     this.showQuickStatusButtons = true,
     this.showModificationsBanner = true,
     this.showOrderDate = true,
@@ -79,6 +90,7 @@ class DisplaySettings {
   DisplaySettings copyWith({
     CardDensity? cardDensity,
     OrderSortMode? sortMode,
+    ItemsViewMode? itemsViewMode,
     double? fontScale,
     String? accentKey,
     bool? showBalanceCard,
@@ -90,6 +102,8 @@ class DisplaySettings {
     bool? showOrderImagesInCard,
     bool? showOrderNotesInCard,
     bool? showQuickContactButtons,
+    bool? showSmsButton,
+    bool? showCopyablePhone,
     bool? showQuickStatusButtons,
     bool? showModificationsBanner,
     bool? showOrderDate,
@@ -97,6 +111,7 @@ class DisplaySettings {
     return DisplaySettings(
       cardDensity: cardDensity ?? this.cardDensity,
       sortMode: sortMode ?? this.sortMode,
+      itemsViewMode: itemsViewMode ?? this.itemsViewMode,
       fontScale: fontScale ?? this.fontScale,
       accentKey: accentKey ?? this.accentKey,
       showBalanceCard: showBalanceCard ?? this.showBalanceCard,
@@ -108,6 +123,8 @@ class DisplaySettings {
       showOrderImagesInCard: showOrderImagesInCard ?? this.showOrderImagesInCard,
       showOrderNotesInCard: showOrderNotesInCard ?? this.showOrderNotesInCard,
       showQuickContactButtons: showQuickContactButtons ?? this.showQuickContactButtons,
+      showSmsButton: showSmsButton ?? this.showSmsButton,
+      showCopyablePhone: showCopyablePhone ?? this.showCopyablePhone,
       showQuickStatusButtons: showQuickStatusButtons ?? this.showQuickStatusButtons,
       showModificationsBanner: showModificationsBanner ?? this.showModificationsBanner,
       showOrderDate: showOrderDate ?? this.showOrderDate,
@@ -117,6 +134,7 @@ class DisplaySettings {
   Map<String, dynamic> toJson() => {
         'card_density': cardDensity.name,
         'sort_mode': sortMode.name,
+        'items_view_mode': itemsViewMode.name,
         'font_scale': fontScale,
         'accent_key': accentKey,
         'show_balance_card': showBalanceCard,
@@ -128,6 +146,8 @@ class DisplaySettings {
         'show_order_images_in_card': showOrderImagesInCard,
         'show_order_notes_in_card': showOrderNotesInCard,
         'show_quick_contact_buttons': showQuickContactButtons,
+        'show_sms_button': showSmsButton,
+        'show_copyable_phone': showCopyablePhone,
         'show_quick_status_buttons': showQuickStatusButtons,
         'show_modifications_banner': showModificationsBanner,
         'show_order_date': showOrderDate,
@@ -148,11 +168,19 @@ class DisplaySettings {
       return OrderSortMode.newest;
     }
 
+    ItemsViewMode parseItemsMode(String? v) {
+      for (final m in ItemsViewMode.values) {
+        if (m.name == v) return m;
+      }
+      return ItemsViewMode.table;
+    }
+
     final scale = (json['font_scale'] is num) ? (json['font_scale'] as num).toDouble() : 1.0;
 
     return DisplaySettings(
       cardDensity: parseDensity(json['card_density']?.toString()),
       sortMode: parseSort(json['sort_mode']?.toString()),
+      itemsViewMode: parseItemsMode(json['items_view_mode']?.toString()),
       fontScale: scale.clamp(0.85, 1.3),
       accentKey: (json['accent_key'] ?? 'blue').toString(),
       showBalanceCard: json['show_balance_card'] != false,
@@ -164,6 +192,8 @@ class DisplaySettings {
       showOrderImagesInCard: json['show_order_images_in_card'] != false,
       showOrderNotesInCard: json['show_order_notes_in_card'] != false,
       showQuickContactButtons: json['show_quick_contact_buttons'] != false,
+      showSmsButton: json['show_sms_button'] != false,
+      showCopyablePhone: json['show_copyable_phone'] != false,
       showQuickStatusButtons: json['show_quick_status_buttons'] != false,
       showModificationsBanner: json['show_modifications_banner'] != false,
       showOrderDate: json['show_order_date'] != false,

@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class TextLinkUtils {
@@ -55,7 +57,6 @@ class TextLinkUtils {
     return cleaned.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
   }
 
-  /// Split multiple phone numbers separated by comma, dash, slash, or pipe (cloud parity)
   static List<String> splitPhones(String? raw) {
     if (raw == null || raw.trim().isEmpty) return [];
     return raw
@@ -92,6 +93,19 @@ class TextLinkUtils {
     return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  static Future<bool> sendSms(String phone, {String? message}) async {
+    final cleaned = phone.replaceAll(RegExp(r'[^\d+]'), '');
+    if (cleaned.isEmpty) return false;
+    final uri = Uri(
+      scheme: 'sms',
+      path: cleaned,
+      queryParameters: (message != null && message.trim().isNotEmpty)
+          ? {'body': message.trim()}
+          : null,
+    );
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   static Future<bool> openWhatsApp(String phone, {String? message}) async {
     final normalized = normalizeYemenPhone(phone);
     if (normalized.isEmpty) return false;
@@ -100,6 +114,17 @@ class TextLinkUtils {
         : '';
     final uri = Uri.parse('https://wa.me/$normalized$query');
     return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  static Future<void> copyPhone(BuildContext context, String phone) async {
+    await Clipboard.setData(ClipboardData(text: phone.trim()));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('تم نسخ الرقم: $phone'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   static Future<bool> openExternalUrl(String url) async {
@@ -147,12 +172,12 @@ class TextLinkUtils {
   }
 
   static const List<String> driverTips = [
-    'تأكد من مراجعة قائمة تجهيز الأصناف قبل الانطلاق لتوفير الوقت عند العميل.',
+    'تأكد من مراجعة جدول تجهيز الأصناف قبل الانطلاق لتوفير الوقت عند العميل.',
     'في الطلبات المختلطة أو المدفوعة مسبقاً، راجع المبلغ المستحق في البطاقة قبل التحصيل.',
-    'التواصل مع العميل عبر واتساب أو اتصال قبل الوصول بدقائق يقلل فرص فشل التسليم.',
+    'يمكنك إضافة ملاحظة للطلب قبل الإتمام (مثل نقص صنف أو تأجيل) لتظهر مباشرة للإدارة.',
     'استخدم وضع البطاقات السريعة (Swipe) لتحديث حالة الطلبات بيد واحدة بسهولة أثناء التوصيل.',
-    'عند انقطاع الإنترنت، لا تقلق — يتم حفظ التحديثات محلياً ومزامنتها تلقائياً فور عودة الشبكة.',
-    'يمكنك تخصيص طريقة عرض البطاقات وحجم الخط والألوان من قائمة تخصيص العرض في أي وقت.',
+    'عند انقطاع الإنترنت، يتم حفظ التحديثات محلياً ومزامنتها تلقائياً فور عودة الشبكة.',
+    'يمكنك تخصيص عرض الأصناف كجدول أو قائمة وتفعيل زر SMS ونسخ الرقم من إعدادات العرض.',
   ];
 
   static String randomDriverTip() {
