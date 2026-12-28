@@ -85,8 +85,7 @@ class NotificationService {
       final title = 'تعديل على الطلب #$orderId ($customerName)';
       final body = summaryLines.isEmpty
           ? 'تم تعديل تفاصيل الطلب — افتح التطبيق للمراجعة'
-          : summaryLines.take(4).join('
-');
+          : summaryLines.take(4).join('\n');
 
       final details = NotificationDetails(
         android: AndroidNotificationDetails(
