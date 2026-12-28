@@ -794,3 +794,50 @@ class OfflineOperation {
         lastError: lastError ?? this.lastError,
       );
 }
+
+class StorePendingAlert {
+  final int id;
+  final int storeOrderId;
+  final String customerName;
+  final String phone;
+  final String address;
+  final String region;
+  final double totalAmount;
+  final String paymentMethod;
+  final int itemsCount;
+  final String createdAt;
+  final bool needsStaffReview;
+  final String notice;
+
+  const StorePendingAlert({
+    required this.id,
+    required this.storeOrderId,
+    required this.customerName,
+    this.phone = '',
+    this.address = '',
+    this.region = '',
+    this.totalAmount = 0,
+    this.paymentMethod = 'cash',
+    this.itemsCount = 0,
+    this.createdAt = '',
+    this.needsStaffReview = true,
+    this.notice = '',
+  });
+
+  factory StorePendingAlert.fromJson(Map<String, dynamic> json) {
+    return StorePendingAlert(
+      id: parseInt(json['id']),
+      storeOrderId: parseInt(json['store_order_id'] ?? json['id']),
+      customerName: (json['customer_name'] ?? 'عميل المتجر').toString(),
+      phone: (json['phone'] ?? '').toString(),
+      address: (json['address'] ?? '').toString(),
+      region: (json['region'] ?? '').toString(),
+      totalAmount: parseDouble(json['total_amount']),
+      paymentMethod: (json['payment_method'] ?? 'cash').toString(),
+      itemsCount: parseInt(json['items_count']),
+      createdAt: (json['created_at'] ?? '').toString(),
+      needsStaffReview: json['needs_staff_review'] != false,
+      notice: (json['notice'] ?? '').toString(),
+    );
+  }
+}

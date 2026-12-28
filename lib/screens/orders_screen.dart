@@ -367,6 +367,20 @@ class OrdersScreen extends StatelessWidget {
             ),
           ),
 
+          if (controller.storePendingAlerts.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+              sliver: SliverList.separated(
+                itemCount: controller.storePendingAlerts.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  return _StorePendingAlertCard(
+                    alert: controller.storePendingAlerts[index],
+                  );
+                },
+              ),
+            ),
+
           if (controller.isLoadingOrders && orders.isEmpty)
             const SliverFillRemaining(
               child: Center(child: CircularProgressIndicator()),
@@ -767,8 +781,10 @@ class _RichOrderCard extends StatelessWidget {
     final cleanNote = TextLinkUtils.stripUrls(order.orderNote);
     final driverNote = (order.deliveryNotes ?? '').trim();
 
+    final isItemsExpanded = controller.isOrderItemsExpanded(order.id);
+    final canCollapseItems = settings.showInlineItems && order.items.length > settings.maxInlineItems;
     final visibleItems = settings.showInlineItems
-        ? (settings.maxInlineItems >= order.items.length
+        ? ((isItemsExpanded || settings.maxInlineItems >= order.items.length)
             ? order.items
             : order.items.take(settings.maxInlineItems).toList())
         : <OrderItem>[];
@@ -874,16 +890,20 @@ class _RichOrderCard extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(
-                          color: (totalItems > 3 ? const Color(0xFF4F46E5) : theme.colorScheme.secondary)
-                              .withAlpha(24),
+                          color: hiddenItemsCount > 0
+                              ? const Color(0xFFEA580C)
+                              : (totalItems > 3 ? const Color(0xFF4F46E5) : theme.colorScheme.secondary)
+                                  .withAlpha(24),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          '$totalItems أصناف',
+                          hiddenItemsCount > 0 ? '⚠️ $totalItems أصناف' : '$totalItems أصناف',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
-                            color: totalItems > 3 ? const Color(0xFF4F46E5) : theme.colorScheme.secondary,
+                            color: hiddenItemsCount > 0
+                                ? Colors.white
+                                : (totalItems > 3 ? const Color(0xFF4F46E5) : theme.colorScheme.secondary),
                           ),
                         ),
                       ),
@@ -1134,9 +1154,33 @@ class _RichOrderCard extends StatelessWidget {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
-                                'الأصناف (تجهيز $prepCount/$totalItems)',
-                                style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.bold),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'الأصناف (تجهيز $prepCount/$totalItems)',
+                                    style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.bold),
+                                  ),
+                                  if (hiddenItemsCount > 0)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEA580C).withAlpha(28),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: const Color(0xFFEA580C).withAlpha(120)),
+                                      ),
+                                      child: Text(
+                                        'معروض ${visibleItems.length} من $totalItems',
+                                        style: const TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFFEA580C),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                             InkWell(
@@ -1183,14 +1227,49 @@ class _RichOrderCard extends StatelessWidget {
                         else
                           _buildItemsList(context, visibleItems, mods),
                         if (hiddenItemsCount > 0) ...[
-                          const SizedBox(height: 6),
-                          Center(
-                            child: Text(
-                              '+$hiddenItemsCount أصناف إضافية — اضغط لعرض الفاتورة الكاملة',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.bold,
-                                color: theme.colorScheme.primary,
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFFEA580C),
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(double.infinity, 42),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                elevation: 2,
+                              ),
+                              onPressed: () => controller.toggleOrderItemsExpanded(order.id),
+                              icon: const Icon(Icons.keyboard_double_arrow_down_rounded, size: 20),
+                              label: Text(
+                                '⚠️ باقي +$hiddenItemsCount منتجات مخفية (إجمالي $totalItems) — اضغط للعرض',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ] else if (canCollapseItems && isItemsExpanded) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: theme.colorScheme.primary,
+                                minimumSize: const Size(double.infinity, 36),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              onPressed: () => controller.toggleOrderItemsExpanded(order.id),
+                              icon: const Icon(Icons.keyboard_double_arrow_up_rounded, size: 18),
+                              label: Text(
+                                'إخفاء الأصناف الإضافية (تم عرض الكل $totalItems)',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                               ),
                             ),
                           ),
@@ -1396,6 +1475,154 @@ class _ModTag extends StatelessWidget {
       child: Text(
         text,
         style: TextStyle(color: color, fontSize: 10.5, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
+}
+
+
+class _StorePendingAlertCard extends StatelessWidget {
+  final StorePendingAlert alert;
+
+  const _StorePendingAlertCard({required this.alert});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    const amberBorder = Color(0xFFD97706);
+    const orangeAccent = Color(0xFFEA580C);
+
+    return Card(
+      elevation: 2,
+      clipBehavior: Clip.antiAlias,
+      color: isDark ? const Color(0xFF2D220D) : const Color(0xFFFFFBEB),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: amberBorder, width: 1.5),
+      ),
+      child: Container(
+        decoration: const BoxDecoration(
+          border: BorderDirectional(
+            start: BorderSide(color: orangeAccent, width: 5),
+          ),
+        ),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '🛍️ طلب متجر جديد #${alert.storeOrderId}',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w900,
+                      color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: orangeAccent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    '⏳ بحاجة لمراجعة الموظف',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.person_rounded, size: 16, color: amberBorder),
+                    const SizedBox(width: 4),
+                    Text(
+                      alert.customerName,
+                      style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                if (alert.region.trim().isNotEmpty)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.location_on_outlined, size: 16, color: amberBorder),
+                      const SizedBox(width: 3),
+                      Text(alert.region.trim(), style: theme.textTheme.bodySmall),
+                    ],
+                  ),
+                if (alert.itemsCount > 0)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.inventory_2_outlined, size: 15, color: amberBorder),
+                      const SizedBox(width: 3),
+                      Text(
+                        '${alert.itemsCount} أصناف',
+                        style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.payments_outlined, size: 15, color: amberBorder),
+                    const SizedBox(width: 3),
+                    Text(
+                      FinancialUtils.formatAmount(alert.totalAmount),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                        color: orangeAccent,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            if (alert.address.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                alert.address.trim(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: orangeAccent.withAlpha(24),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: orangeAccent.withAlpha(90)),
+              ),
+              child: const Text(
+                '📞 يرجى التواصل مع الموظف لمراجعة واعتماد الطلب وتجهيزه للتوصيل.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFFC2410C),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

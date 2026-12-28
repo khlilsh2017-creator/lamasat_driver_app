@@ -65,11 +65,26 @@ class DriverController extends ChangeNotifier {
   String? _lastError;
 
   final Set<int> _knownOrderIds = {};
+  List<StorePendingAlert> _storePendingAlerts = [];
+  final Set<int> _knownStoreAlertIds = {};
   final Set<int> _submittingOrderIds = {};
+
+  List<StorePendingAlert> get storePendingAlerts => _storePendingAlerts;
+  final Set<int> _expandedItemOrderIds = {};
   final List<OrderChangeAlert> _pendingAlerts = [];
   bool _hasInitialOrderSnapshot = false;
 
   bool isOrderSubmitting(int orderId) => _submittingOrderIds.contains(orderId);
+  bool isOrderItemsExpanded(int orderId) => _expandedItemOrderIds.contains(orderId);
+
+  void toggleOrderItemsExpanded(int orderId) {
+    if (_expandedItemOrderIds.contains(orderId)) {
+      _expandedItemOrderIds.remove(orderId);
+    } else {
+      _expandedItemOrderIds.add(orderId);
+    }
+    notifyListeners();
+  }
 
   bool get hasPendingAlerts => _pendingAlerts.isNotEmpty;
 
@@ -294,6 +309,30 @@ class DriverController extends ChangeNotifier {
     });
   }
 
+  List<StorePendingAlert> _parseStorePendingAlerts(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => StorePendingAlert.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
+
+  Future<void> _updateStorePendingAlerts(dynamic raw) async {
+    final incoming = _parseStorePendingAlerts(raw);
+    final newAlerts = incoming
+        .where((a) => !_knownStoreAlertIds.contains(a.storeOrderId))
+        .toList();
+
+    _storePendingAlerts = incoming;
+    _knownStoreAlertIds
+      ..clear()
+      ..addAll(incoming.map((a) => a.storeOrderId));
+
+    if (newAlerts.isNotEmpty && _displaySettings.enableOrderNotifications) {
+      await NotificationService.notifyStorePendingAlerts(newAlerts);
+    }
+  }
+
   Future<void> _silentPollForNewOrders() async {
     if (_session == null) return;
     try {
@@ -313,6 +352,7 @@ class DriverController extends ChangeNotifier {
           : _account;
 
       await _detectAndNotifyChanges(incomingOrders);
+      await _updateStorePendingAlerts(data['store_pending_alerts']);
       _orders = incomingOrders;
       _account = incomingAccount;
       _knownOrderIds
@@ -478,6 +518,8 @@ class DriverController extends ChangeNotifier {
     _returnRequests = [];
     _summaries.clear();
     _knownOrderIds.clear();
+    _storePendingAlerts = [];
+    _knownStoreAlertIds.clear();
     _hasInitialOrderSnapshot = false;
     apiClient.setAuthToken(null);
     await cache.clearSession();
@@ -541,6 +583,7 @@ class DriverController extends ChangeNotifier {
       if (data is Map) {
         final incomingOrders = _parseOrdersList(data['orders']);
         await _detectAndNotifyChanges(incomingOrders);
+        await _updateStorePendingAlerts(data['store_pending_alerts']);
         _orders = incomingOrders;
         if (data['account'] is Map) {
           _account = DriverAccount.fromJson(Map<String, dynamic>.from(data['account']));

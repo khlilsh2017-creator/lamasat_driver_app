@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import '../models/driver_models.dart';
+import '../utils/financial_utils.dart';
 
 class NotificationService {
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
@@ -137,6 +139,44 @@ class NotificationService {
         body,
         details,
       );
+    } catch (_) {}
+  }
+
+  static Future<void> notifyStorePendingAlerts(List<StorePendingAlert> alerts) async {
+    if (alerts.isEmpty) return;
+    try {
+      await HapticFeedback.heavyImpact();
+      await SystemSound.play(SystemSoundType.alert);
+    } catch (_) {}
+
+    if (!_initialized) return;
+    try {
+      for (final alert in alerts) {
+        final regionPart = alert.region.trim().isNotEmpty ? ' (${alert.region.trim()})' : '';
+        final amountStr = FinancialUtils.formatAmount(alert.totalAmount, suffix: 'ريال');
+        final title = '🛍️ طلب من المتجر #${alert.storeOrderId} — بحاجة لمراجعة الموظف';
+        final body =
+            'العميل: ${alert.customerName}$regionPart • $amountStr — يرجى التواصل مع الموظف لمراجعة واعتماد الطلب.';
+
+        final details = NotificationDetails(
+          android: AndroidNotificationDetails(
+            'lamasat_driver_orders',
+            'طلبات التوصيل الجديدة',
+            channelDescription: 'تنبيهات الطلبات الجديدة وطلبات المتجر المعلّقة',
+            importance: Importance.high,
+            priority: Priority.high,
+            playSound: true,
+            enableVibration: true,
+            styleInformation: BigTextStyleInformation(body),
+          ),
+        );
+        await _plugin.show(
+          (70000 + alert.storeOrderId) % 100000,
+          title,
+          body,
+          details,
+        );
+      }
     } catch (_) {}
   }
 }

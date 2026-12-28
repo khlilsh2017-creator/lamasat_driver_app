@@ -300,16 +300,44 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                     Row(
                                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
-                                        Text('الأصناف: $totalItems (مُجهز: $prepCount)'),
-                                        TextButton.icon(
-                                          onPressed: () => InvoiceDetailSheet.show(
-                                            context,
-                                            controller: widget.controller,
-                                            orderId: order.id,
+                                        Expanded(
+                                          child: Text(
+                                            'الأصناف: $totalItems (مُجهز: $prepCount)',
+                                            style: TextStyle(
+                                              fontWeight: totalItems > 3 ? FontWeight.w800 : FontWeight.w600,
+                                              color: totalItems > 3 ? const Color(0xFFEA580C) : null,
+                                            ),
                                           ),
-                                          icon: const Icon(Icons.receipt_long_outlined, size: 18),
-                                          label: const Text('التفاصيل والجدول'),
                                         ),
+                                        if (totalItems > 3)
+                                          FilledButton.icon(
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor: const Color(0xFFEA580C),
+                                              foregroundColor: Colors.white,
+                                              visualDensity: VisualDensity.compact,
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                            ),
+                                            onPressed: () => InvoiceDetailSheet.show(
+                                              context,
+                                              controller: widget.controller,
+                                              orderId: order.id,
+                                            ),
+                                            icon: const Icon(Icons.inventory_2_outlined, size: 16),
+                                            label: Text(
+                                              'عرض كل الأصناف ($totalItems)',
+                                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                            ),
+                                          )
+                                        else
+                                          TextButton.icon(
+                                            onPressed: () => InvoiceDetailSheet.show(
+                                              context,
+                                              controller: widget.controller,
+                                              orderId: order.id,
+                                            ),
+                                            icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                                            label: const Text('التفاصيل والجدول'),
+                                          ),
                                       ],
                                     ),
                                     const SizedBox(height: 8),

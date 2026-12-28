@@ -263,9 +263,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         selectedIndex: _selectedIndex,
         onDestinationSelected: (i) => setState(() => _selectedIndex = i),
         destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.local_shipping_outlined),
-            selectedIcon: Icon(Icons.local_shipping_rounded),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: widget.controller.storePendingAlerts.isNotEmpty,
+              backgroundColor: const Color(0xFFEA580C),
+              label: Text('${widget.controller.storePendingAlerts.length}'),
+              child: const Icon(Icons.local_shipping_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: widget.controller.storePendingAlerts.isNotEmpty,
+              backgroundColor: const Color(0xFFEA580C),
+              label: Text('${widget.controller.storePendingAlerts.length}'),
+              child: const Icon(Icons.local_shipping_rounded),
+            ),
             label: 'الطلبات',
           ),
           const NavigationDestination(
