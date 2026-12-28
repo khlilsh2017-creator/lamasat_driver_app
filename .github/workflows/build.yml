@@ -29,6 +29,24 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Configure Release Signing (if GitHub Secrets are set)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.jks
+            printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release.jks\n" \
+              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > android/key.properties
+            echo "✅ Release keystore configured — APK will support in-place updates!"
+          elif [ -f android/key.properties ] && [ -f android/app/release.jks ]; then
+            echo "✅ Bundled release keystore found — APK will support in-place updates!"
+          else
+            echo "⚠️ Release signing not found — falling back to debug keystore."
+          fi
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -40,11 +58,11 @@ jobs:
 
       - name: Prepare single APK artifact
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/lamasat-driver-v2.7.0.apk
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/lamasat-driver-v2.7.1.apk
 
       - name: Upload Single APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: lamasat-driver-release-apk
-          path: build/app/outputs/flutter-apk/lamasat-driver-v2.7.0.apk
+          path: build/app/outputs/flutter-apk/lamasat-driver-v2.7.1.apk
           retention-days: 30
