@@ -53,6 +53,8 @@ class ApiClient extends ChangeNotifier {
   final Map<String, DateTime> _lastAutoScanBySubnet = {};
   DateTime? _circuitOpenUntil;
   DateTime? _lastLanRecoveryAttempt;
+  final Map<String, String> _etagCache = {};
+  final Map<String, dynamic> _etagBodyCache = {};
 
   ConnectionMode get mode => _mode;
   ActiveRoute get activeRoute => _activeRoute;
@@ -103,7 +105,16 @@ class ApiClient extends ChangeNotifier {
       );
 
   void setAuthToken(String? token) {
-    _authToken = (token != null && token.trim().isNotEmpty) ? token.trim() : null;
+    final next = (token != null && token.trim().isNotEmpty) ? token.trim() : null;
+    if (_authToken != next) {
+      _authToken = next;
+      clearEtagCache();
+    }
+  }
+
+  void clearEtagCache() {
+    _etagCache.clear();
+    _etagBodyCache.clear();
   }
 
   static String normalizeUrl(String raw) {
@@ -505,8 +516,30 @@ class ApiClient extends ChangeNotifier {
     if (queryParams != null && queryParams.isNotEmpty) {
       uri = uri.replace(queryParameters: {...uri.queryParameters, ...queryParams});
     }
-    final res = await _http.get(uri, headers: _buildHeaders()).timeout(timeout);
-    return _handleResponse(res);
+    final cacheKey = uri.toString();
+    final headers = _buildHeaders();
+    final cachedEtag = _etagCache[cacheKey];
+    if (cachedEtag != null && _etagBodyCache.containsKey(cacheKey)) {
+      headers['If-None-Match'] = cachedEtag;
+    }
+
+    final res = await _http.get(uri, headers: headers).timeout(timeout);
+    if (res.statusCode == 304 && _etagBodyCache.containsKey(cacheKey)) {
+      return _etagBodyCache[cacheKey];
+    }
+
+    final decoded = _handleResponse(res);
+    final newEtag = res.headers['etag']?.trim();
+    if (newEtag != null && newEtag.isNotEmpty) {
+      if (_etagCache.length >= 60 && !_etagCache.containsKey(cacheKey)) {
+        final oldestKey = _etagCache.keys.first;
+        _etagCache.remove(oldestKey);
+        _etagBodyCache.remove(oldestKey);
+      }
+      _etagCache[cacheKey] = newEtag;
+      _etagBodyCache[cacheKey] = decoded;
+    }
+    return decoded;
   }
 
   /// Write-safe POST:
@@ -618,7 +651,9 @@ class ApiClient extends ChangeNotifier {
           body: jsonEncode(body),
         )
         .timeout(timeout);
-    return _handleResponse(res);
+    final decoded = _handleResponse(res);
+    clearEtagCache();
+    return decoded;
   }
 
   dynamic _handleResponse(http.Response res) {

@@ -93,6 +93,7 @@ class DriverController extends ChangeNotifier {
     return _pendingAlerts.removeAt(0);
   }
   Timer? _pollingTimer;
+  Duration? _activePollingInterval;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
   DriverController({
@@ -104,7 +105,16 @@ class DriverController extends ChangeNotifier {
     queue.addListener(_onChildChanged);
   }
 
-  void _onChildChanged() => notifyListeners();
+  Duration get _desiredPollingInterval => apiClient.activeRoute == ActiveRoute.tunnel
+      ? const Duration(seconds: 45)
+      : const Duration(seconds: 20);
+
+  void _onChildChanged() {
+    if (_pollingTimer != null && isLoggedIn && _activePollingInterval != _desiredPollingInterval) {
+      _startPolling();
+    }
+    notifyListeners();
+  }
 
   UserSession? get session => _session;
   bool get isLoggedIn => _session != null && _session!.token.isNotEmpty;
@@ -301,6 +311,7 @@ class DriverController extends ChangeNotifier {
   void onAppPaused() {
     _pollingTimer?.cancel();
     _pollingTimer = null;
+    _activePollingInterval = null;
   }
 
   Future<void> onAppResumed() async {
@@ -316,8 +327,10 @@ class DriverController extends ChangeNotifier {
   }
 
   void _startPolling() {
+    final interval = _desiredPollingInterval;
     _pollingTimer?.cancel();
-    _pollingTimer = Timer.periodic(const Duration(seconds: 20), (_) async {
+    _activePollingInterval = interval;
+    _pollingTimer = Timer.periodic(interval, (_) async {
       if (!isLoggedIn) return;
       if (apiClient.activeRoute == ActiveRoute.offline) {
         await apiClient.checkConnection();
@@ -360,13 +373,16 @@ class DriverController extends ChangeNotifier {
   Future<void> _silentPollForNewOrders() async {
     if (_session == null) return;
     try {
+      final isTunnelLite = apiClient.activeRoute == ActiveRoute.tunnel &&
+          _periodFilter != 'all' &&
+          _periodFilter != 'month';
       final data = await apiClient.get(
         '/driver/orders',
         queryParams: {
           'driver_id': _session!.id.toString(),
           'page': '1',
-          'limit': '200',
-          'period': 'all',
+          'limit': isTunnelLite ? '80' : '200',
+          'period': isTunnelLite ? 'last2days' : 'all',
         },
       );
       if (data is! Map) return;
@@ -375,9 +391,21 @@ class DriverController extends ChangeNotifier {
           ? DriverAccount.fromJson(Map<String, dynamic>.from(data['account']))
           : _account;
 
-      await _detectAndNotifyChanges(incomingOrders);
+      List<DriverOrder> mergedOrders = incomingOrders;
+      if (isTunnelLite && _orders.isNotEmpty) {
+        final incomingIds = incomingOrders.map((o) => o.id).toSet();
+        final cutoff = DateTime.now().subtract(const Duration(days: 2));
+        final preservedOlder = _orders.where((o) {
+          if (incomingIds.contains(o.id)) return false;
+          final dt = TextLinkUtils.parseOrderDateTime(o.orderDate);
+          return dt != null && dt.isBefore(cutoff);
+        }).toList();
+        mergedOrders = [...incomingOrders, ...preservedOlder];
+      }
+
+      await _detectAndNotifyChanges(mergedOrders);
       await _updateStorePendingAlerts(data['store_pending_alerts']);
-      _orders = incomingOrders;
+      _orders = mergedOrders;
       _account = incomingAccount;
       _knownOrderIds
         ..clear()

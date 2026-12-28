@@ -300,7 +300,7 @@ class ProfileScreen extends StatelessWidget {
         const SizedBox(height: 16),
         Center(
           child: Text(
-            'مندوبي - لمسات منزلية • الإصدار 2.8.0',
+            'مندوبي - لمسات منزلية • الإصدار 2.8.1',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
