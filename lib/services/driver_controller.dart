@@ -269,7 +269,7 @@ class DriverController extends ChangeNotifier {
         await apiClient.checkConnection();
         return;
       }
-      final route = await apiClient.checkConnection();
+      final route = await apiClient.checkConnection(forceAutoLanScan: true);
       if (route != ActiveRoute.offline && isLoggedIn) {
         if (queue.hasPendingOperations) {
           await queue.syncAllFifo();

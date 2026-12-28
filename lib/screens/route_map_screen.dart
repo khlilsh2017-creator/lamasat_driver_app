@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../models/driver_models.dart';
 import '../services/driver_controller.dart';
 import '../services/route_optimizer_service.dart';
+import '../utils/delivery_time_utils.dart';
 import '../utils/financial_utils.dart';
+import '../widgets/delivery_time_badge.dart';
 import '../utils/text_link_utils.dart';
 import 'delivery_update_sheet.dart';
 import 'invoice_detail_sheet.dart';
@@ -379,6 +381,9 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
     final order = stop.order;
     final due = FinancialUtils.getOrderDueAmount(order);
     final phones = TextLinkUtils.splitPhones(order.customerPhone);
+    final deliveryTime = widget.controller.displaySettings.showDeliveryTimeBadge
+        ? DeliveryTimeUtils.detectForOrder(order)
+        : null;
     final primaryPhone = phones.isNotEmpty ? phones.first : '';
 
     return Card(
@@ -438,6 +443,8 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                           runSpacing: 4,
                           children: [
                             _buildAccuracyBadge(stop),
+                            if (deliveryTime != null)
+                              DeliveryTimeBadge(info: deliveryTime, compact: true),
                             if (stop.distanceFromDriverKm != null)
                               _MiniBadge(
                                 label: 'يبعد ${stop.distanceFromDriverKm!.toStringAsFixed(1)} كم',

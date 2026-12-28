@@ -377,6 +377,13 @@ class DisplaySettingsScreen extends StatelessWidget {
             ),
             const Divider(height: 1),
             SwitchListTile(
+              title: const Text('شارة وقت التوصيل الذكية'),
+              subtitle: const Text('تمييز الطلبات تلقائياً بشارة ملونة (صباحي، الظهر، العصر، بعد العشاء، الساعة...)'),
+              value: s.showDeliveryTimeBadge,
+              onChanged: (v) => controller.updateDisplaySettings(s.copyWith(showDeliveryTimeBadge: v)),
+            ),
+            const Divider(height: 1),
+            SwitchListTile(
               title: const Text('إخفاء الطلبات الموصلة افتراضياً'),
               subtitle: const Text('إبعاد الطلبات الموصلة من القائمة الرئيسية (يمكن عرضها من فلتر تم التسليم)'),
               value: s.hideDeliveredByDefault,

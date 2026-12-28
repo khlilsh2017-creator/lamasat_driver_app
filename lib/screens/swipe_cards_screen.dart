@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../models/driver_models.dart';
 import '../services/driver_controller.dart';
+import '../utils/delivery_time_utils.dart';
 import '../utils/financial_utils.dart';
+import '../widgets/delivery_time_badge.dart';
 import '../utils/text_link_utils.dart';
 import '../widgets/order_images_strip.dart';
 import 'add_note_sheet.dart';
@@ -185,6 +187,9 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                           final prepCount = widget.controller.getPreparedCount(order);
                           final totalItems = order.items.length;
                           final statusColor = FinancialUtils.statusColor(order.status);
+                          final deliveryTime = settings.showDeliveryTimeBadge
+                              ? DeliveryTimeUtils.detectForOrder(order)
+                              : null;
 
                           return Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 14),
@@ -226,7 +231,14 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 12),
+                                    if (deliveryTime != null) ...[
+                                      const SizedBox(height: 8),
+                                      Align(
+                                        alignment: AlignmentDirectional.centerStart,
+                                        child: DeliveryTimeBadge(info: deliveryTime),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 10),
                                     Text(
                                       order.customerName,
                                       style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),

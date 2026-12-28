@@ -66,6 +66,8 @@ class ConnectionStatusSnapshot {
   final String tunnelUrl;
   final String activeBaseUrl;
   final String? currentSubnet;
+  final String? phoneLocalIp;
+  final bool isAutoScanningLan;
   final DateTime? lastCheckedAt;
   final int? lastLatencyMs;
 
@@ -76,6 +78,8 @@ class ConnectionStatusSnapshot {
     required this.tunnelUrl,
     required this.activeBaseUrl,
     this.currentSubnet,
+    this.phoneLocalIp,
+    this.isAutoScanningLan = false,
     this.lastCheckedAt,
     this.lastLatencyMs,
   });

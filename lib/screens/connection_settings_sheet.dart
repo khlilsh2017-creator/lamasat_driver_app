@@ -133,8 +133,34 @@ class _ConnectionSettingsSheetState extends State<ConnectionSettingsSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              'في الوضع التلقائي، يجرب التطبيق السيرفر المحلي أولاً داخل المحل ثم ينتقل تلقائياً إلى قناة Cloudflare عند الخروج.',
+              'في الوضع التلقائي، يقرأ التطبيق شبكة الـ Wi-Fi و IP الهاتف تلقائياً ويبحث عن السيرفر المحلي؛ إن وجده يتصل به فوراً، وإلا ينتقل تلقائياً إلى السحابي (Cloudflare).',
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withAlpha(110),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    widget.apiClient.phoneLocalIp != null ? Icons.wifi_rounded : Icons.signal_cellular_alt_rounded,
+                    size: 18,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.apiClient.phoneLocalIp != null
+                          ? 'IP الهاتف: ${widget.apiClient.phoneLocalIp}  •  الشبكة: ${widget.apiClient.currentSubnet}.x'
+                          : 'الشبكة الحالية: بيانات الجوال (سيتصل بالسحابي تلقائياً)',
+                      style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 16),
             Text('وضع الاتصال', style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.bold)),

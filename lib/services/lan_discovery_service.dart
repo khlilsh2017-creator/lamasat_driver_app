@@ -25,7 +25,13 @@ class LanDiscoveryService {
       );
       for (final iface in interfaces) {
         final name = iface.name.toLowerCase();
-        if (name.contains('lo') || name.contains('rmnet') || name.contains('ccmni')) {
+        if (name.contains('lo') ||
+            name.contains('rmnet') ||
+            name.contains('ccmni') ||
+            name.contains('pdp') ||
+            name.contains('tun') ||
+            name.contains('ppp') ||
+            name.contains('dummy')) {
           continue;
         }
         for (final addr in iface.addresses) {
@@ -35,13 +41,7 @@ class LanDiscoveryService {
           }
         }
       }
-      for (final iface in interfaces) {
-        for (final addr in iface.addresses) {
-          if (_isPrivateIpv4(addr.address)) {
-            return addr.address;
-          }
-        }
-      }
+
     } catch (_) {}
     return null;
   }
@@ -110,7 +110,7 @@ class LanDiscoveryService {
     addRange(31, 99);
     addRange(1, 1);
 
-    const batchSize = 24;
+    const batchSize = 36;
     var scanned = 0;
     final total = orderedHosts.length;
 
@@ -127,7 +127,7 @@ class LanDiscoveryService {
           final socket = await Socket.connect(
             '$subnet.$host',
             port,
-            timeout: const Duration(milliseconds: 350),
+            timeout: const Duration(milliseconds: 280),
           );
           socket.destroy();
           final ms = await probeHealthz(candidate, timeout: const Duration(milliseconds: 1500));

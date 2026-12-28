@@ -39,17 +39,22 @@ class ApiClient extends ChangeNotifier {
   String _tunnelUrl = defaultTunnelUrl;
   Map<String, String> _subnetLanMap = {};
   String? _currentSubnet;
+  String? _phoneLocalIp;
   DateTime? _lastCheckedAt;
   int? _lastLatencyMs;
   String? _authToken;
   bool _isProbing = false;
+  bool _isAutoScanningLan = false;
+  final Map<String, DateTime> _lastAutoScanBySubnet = {};
 
   ConnectionMode get mode => _mode;
   ActiveRoute get activeRoute => _activeRoute;
   String get lanUrl => _lanUrl;
   String get tunnelUrl => _tunnelUrl;
   String? get currentSubnet => _currentSubnet;
+  String? get phoneLocalIp => _phoneLocalIp;
   bool get isProbing => _isProbing;
+  bool get isAutoScanningLan => _isAutoScanningLan;
 
   String get activeBaseUrl {
     switch (_activeRoute) {
@@ -76,6 +81,8 @@ class ApiClient extends ChangeNotifier {
         tunnelUrl: _tunnelUrl,
         activeBaseUrl: activeBaseUrl,
         currentSubnet: _currentSubnet,
+        phoneLocalIp: _phoneLocalIp,
+        isAutoScanningLan: _isAutoScanningLan,
         lastCheckedAt: _lastCheckedAt,
         lastLatencyMs: _lastLatencyMs,
       );
@@ -192,19 +199,70 @@ class ApiClient extends ChangeNotifier {
     return found;
   }
 
-  Future<ActiveRoute> checkConnection() async {
+  Future<void> _refreshPhoneNetworkInfo() async {
+    _phoneLocalIp = await LanDiscoveryService.getCurrentLocalIp();
+    if (_phoneLocalIp != null) {
+      final parts = _phoneLocalIp!.split('.');
+      _currentSubnet = parts.length == 4 ? '${parts[0]}.${parts[1]}.${parts[2]}' : null;
+    } else {
+      _currentSubnet = null;
+    }
+  }
+
+  bool _shouldAutoScanSubnet(String subnet, {required bool force}) {
+    if (force) return true;
+    final last = _lastAutoScanBySubnet[subnet];
+    if (last == null) return true;
+    return DateTime.now().difference(last) > const Duration(seconds: 90);
+  }
+
+  Future<LanDiscoveryResult?> _autoScanCurrentSubnet({bool force = false}) async {
+    final subnet = _currentSubnet;
+    if (subnet == null) return null;
+    if (!_shouldAutoScanSubnet(subnet, force: force)) return null;
+    if (_isAutoScanningLan) return null;
+
+    _isAutoScanningLan = true;
+    _lastAutoScanBySubnet[subnet] = DateTime.now();
+    notifyListeners();
+    try {
+      final found = await LanDiscoveryService.scanCurrentSubnet(
+        preferredUrl: _effectiveLanUrl,
+      );
+      if (found != null) {
+        final prefs = await SharedPreferences.getInstance();
+        _currentSubnet = found.subnet;
+        _lanUrl = found.url;
+        _subnetLanMap[found.subnet] = found.url;
+        await prefs.setString(_keyLanUrl, _lanUrl);
+        await prefs.setString(_keySubnetMap, jsonEncode(_subnetLanMap));
+      }
+      return found;
+    } finally {
+      _isAutoScanningLan = false;
+      notifyListeners();
+    }
+  }
+
+  Future<ActiveRoute> checkConnection({bool forceAutoLanScan = false}) async {
     if (_isProbing) return _activeRoute;
     _isProbing = true;
     notifyListeners();
 
     try {
-      _currentSubnet = await LanDiscoveryService.getCurrentSubnet();
+      await _refreshPhoneNetworkInfo();
 
       if (_mode == ConnectionMode.lan) {
-        final ms = await LanDiscoveryService.probeHealthz(
+        var ms = await LanDiscoveryService.probeHealthz(
           _effectiveLanUrl,
-          timeout: const Duration(seconds: 3),
+          timeout: const Duration(milliseconds: 1800),
         );
+        if (ms == null && _currentSubnet != null) {
+          final discovered = await _autoScanCurrentSubnet(force: forceAutoLanScan);
+          if (discovered != null) {
+            ms = discovered.latencyMs;
+          }
+        }
         _lastCheckedAt = DateTime.now();
         _lastLatencyMs = ms;
         _activeRoute = ms != null ? ActiveRoute.lan : ActiveRoute.offline;
@@ -222,18 +280,43 @@ class ApiClient extends ChangeNotifier {
         return _activeRoute;
       }
 
-      // Smart Auto mode: test LAN first (short 3s timeout), fallback to Cloudflare Tunnel
-      final lanMs = await LanDiscoveryService.probeHealthz(
-        _effectiveLanUrl,
-        timeout: const Duration(seconds: 3),
-      );
-      if (lanMs != null) {
-        _activeRoute = ActiveRoute.lan;
+      // Smart Auto mode:
+      // 1) If phone is on Wi-Fi, check known LAN IP on this subnet first (fast 1.5s timeout)
+      if (_currentSubnet != null && _effectiveLanUrl.contains(_currentSubnet!)) {
+        final lanMs = await LanDiscoveryService.probeHealthz(
+          _effectiveLanUrl,
+          timeout: const Duration(milliseconds: 1500),
+        );
+        if (lanMs != null) {
+          _activeRoute = ActiveRoute.lan;
+          _lastCheckedAt = DateTime.now();
+          _lastLatencyMs = lanMs;
+          return _activeRoute;
+        }
+      }
+
+      // 2) If phone is on Wi-Fi & saved LAN IP didn't answer, auto-scan phone's Wi-Fi subnet
+      //    in parallel with probing Cloudflare Tunnel for instant failover
+      if (_currentSubnet != null && _shouldAutoScanSubnet(_currentSubnet!, force: forceAutoLanScan)) {
+        final tunnelFuture = LanDiscoveryService.probeHealthz(
+          _tunnelUrl,
+          timeout: const Duration(seconds: 6),
+        );
+        final lanFound = await _autoScanCurrentSubnet(force: forceAutoLanScan);
+        if (lanFound != null) {
+          _activeRoute = ActiveRoute.lan;
+          _lastCheckedAt = DateTime.now();
+          _lastLatencyMs = lanFound.latencyMs;
+          return _activeRoute;
+        }
+        final tunnelMs = await tunnelFuture;
         _lastCheckedAt = DateTime.now();
-        _lastLatencyMs = lanMs;
+        _lastLatencyMs = tunnelMs;
+        _activeRoute = tunnelMs != null ? ActiveRoute.tunnel : ActiveRoute.offline;
         return _activeRoute;
       }
 
+      // 3) Mobile data (no Wi-Fi subnet) or recently scanned non-shop Wi-Fi -> Cloud Tunnel directly
       final tunnelMs = await LanDiscoveryService.probeHealthz(
         _tunnelUrl,
         timeout: const Duration(seconds: 6),

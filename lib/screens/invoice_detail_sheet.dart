@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import '../models/display_settings.dart';
 import '../models/driver_models.dart';
 import '../services/driver_controller.dart';
+import '../utils/delivery_time_utils.dart';
 import '../utils/financial_utils.dart';
+import '../widgets/delivery_time_badge.dart';
 import '../utils/text_link_utils.dart';
 import '../widgets/order_images_strip.dart';
 import 'add_note_sheet.dart';
@@ -195,6 +197,9 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
         final totalItems = order.items.length;
         final prepProgress = totalItems > 0 ? preparedCount / totalItems : 0.0;
         final mods = order.modifications;
+        final deliveryTime = settings.showDeliveryTimeBadge
+            ? DeliveryTimeUtils.detectForOrder(order)
+            : null;
 
         final phones = TextLinkUtils.splitPhones(order.customerPhone);
         final noteUrls = TextLinkUtils.extractAllUrls(order.orderNote);

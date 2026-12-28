@@ -66,6 +66,7 @@ class DisplaySettings {
   final bool enableOrderNotifications;
   final bool enableOrderChangePopup;
   final bool showRouteMapButton;
+  final bool showDeliveryTimeBadge;
 
   const DisplaySettings({
     this.cardDensity = CardDensity.detailed,
@@ -91,6 +92,7 @@ class DisplaySettings {
     this.enableOrderNotifications = true,
     this.enableOrderChangePopup = true,
     this.showRouteMapButton = true,
+    this.showDeliveryTimeBadge = true,
   });
 
   Color get accentColor => AccentPreset.colorForKey(accentKey);
@@ -119,6 +121,7 @@ class DisplaySettings {
     bool? enableOrderNotifications,
     bool? enableOrderChangePopup,
     bool? showRouteMapButton,
+    bool? showDeliveryTimeBadge,
   }) {
     return DisplaySettings(
       cardDensity: cardDensity ?? this.cardDensity,
@@ -144,6 +147,7 @@ class DisplaySettings {
       enableOrderNotifications: enableOrderNotifications ?? this.enableOrderNotifications,
       enableOrderChangePopup: enableOrderChangePopup ?? this.enableOrderChangePopup,
       showRouteMapButton: showRouteMapButton ?? this.showRouteMapButton,
+      showDeliveryTimeBadge: showDeliveryTimeBadge ?? this.showDeliveryTimeBadge,
     );
   }
 
@@ -171,6 +175,7 @@ class DisplaySettings {
         'enable_order_notifications': enableOrderNotifications,
         'enable_order_change_popup': enableOrderChangePopup,
         'show_route_map_button': showRouteMapButton,
+        'show_delivery_time_badge': showDeliveryTimeBadge,
       };
 
   factory DisplaySettings.fromJson(Map<String, dynamic> json) {
@@ -221,6 +226,7 @@ class DisplaySettings {
       enableOrderNotifications: json['enable_order_notifications'] != false,
       enableOrderChangePopup: json['enable_order_change_popup'] != false,
       showRouteMapButton: json['show_route_map_button'] != false,
+      showDeliveryTimeBadge: json['show_delivery_time_badge'] != false,
     );
   }
 }

@@ -3,7 +3,9 @@ import '../widgets/order_images_strip.dart';
 import '../models/display_settings.dart';
 import '../models/driver_models.dart';
 import '../services/driver_controller.dart';
+import '../utils/delivery_time_utils.dart';
 import '../utils/financial_utils.dart';
+import '../widgets/delivery_time_badge.dart';
 import '../utils/text_link_utils.dart';
 import 'add_note_sheet.dart';
 import 'delivery_update_sheet.dart';
@@ -754,6 +756,9 @@ class _RichOrderCard extends StatelessWidget {
     final totalItems = order.items.length;
     final mods = order.modifications;
     final hasMod = mods != null && mods.hasChanges;
+    final deliveryTime = settings.showDeliveryTimeBadge
+        ? DeliveryTimeUtils.detectForOrder(order)
+        : null;
 
     final phones = TextLinkUtils.splitPhones(order.customerPhone);
     final combinedText = '${order.customerAddress} ${order.orderNote ?? ''}';
@@ -894,6 +899,11 @@ class _RichOrderCard extends StatelessWidget {
                       fontSize: 11.5,
                     ),
                   ),
+                ],
+
+                if (deliveryTime != null) ...[
+                  const SizedBox(height: 7),
+                  DeliveryTimeBadge(info: deliveryTime, compact: true),
                 ],
 
                 const SizedBox(height: 8),
