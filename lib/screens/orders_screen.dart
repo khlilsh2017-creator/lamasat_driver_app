@@ -9,6 +9,7 @@ import 'add_note_sheet.dart';
 import 'delivery_update_sheet.dart';
 import 'display_settings_screen.dart';
 import 'invoice_detail_sheet.dart';
+import 'route_map_screen.dart';
 import 'swipe_cards_screen.dart';
 
 class OrdersScreen extends StatelessWidget {
@@ -121,22 +122,44 @@ class OrdersScreen extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: Colors.white,
-                                  foregroundColor: theme.colorScheme.primary,
-                                  minimumSize: const Size(0, 38),
-                                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                                ),
-                                onPressed: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => SwipeCardsScreen(controller: controller),
+                              Wrap(
+                                spacing: 6,
+                                children: [
+                                  FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: Colors.white.withAlpha(42),
+                                      foregroundColor: Colors.white,
+                                      minimumSize: const Size(0, 38),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
                                     ),
-                                  );
-                                },
-                                icon: const Icon(Icons.style_rounded, size: 18),
-                                label: Text('البطاقات (${controller.activePendingOrdersCount})'),
+                                    onPressed: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => RouteMapScreen(controller: controller),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.route_rounded, size: 18),
+                                    label: const Text('مسار اليوم'),
+                                  ),
+                                  FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: Colors.white,
+                                      foregroundColor: theme.colorScheme.primary,
+                                      minimumSize: const Size(0, 38),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    ),
+                                    onPressed: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => SwipeCardsScreen(controller: controller),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.style_rounded, size: 18),
+                                    label: Text('البطاقات (${controller.activePendingOrdersCount})'),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
