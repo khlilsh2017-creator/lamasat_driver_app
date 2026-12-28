@@ -69,4 +69,75 @@ class NotificationService {
       );
     } catch (_) {}
   }
+
+  static Future<void> notifyOrderModified({
+    required int orderId,
+    required String customerName,
+    required List<String> summaryLines,
+  }) async {
+    try {
+      await HapticFeedback.heavyImpact();
+      await SystemSound.play(SystemSoundType.alert);
+    } catch (_) {}
+
+    if (!_initialized) return;
+    try {
+      final title = 'تعديل على الطلب #$orderId ($customerName)';
+      final body = summaryLines.isEmpty
+          ? 'تم تعديل تفاصيل الطلب — افتح التطبيق للمراجعة'
+          : summaryLines.take(4).join('
+');
+
+      final details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'lamasat_driver_orders',
+          'طلبات التوصيل الجديدة',
+          channelDescription: 'تنبيهات الطلبات الجديدة وتعديلات الطلبات',
+          importance: Importance.high,
+          priority: Priority.high,
+          playSound: true,
+          enableVibration: true,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      );
+      await _plugin.show(
+        (orderId * 31 + DateTime.now().second) % 100000,
+        title,
+        body,
+        details,
+      );
+    } catch (_) {}
+  }
+
+  static Future<void> showRemoteNotification({
+    required String title,
+    required String body,
+  }) async {
+    try {
+      await HapticFeedback.heavyImpact();
+      await SystemSound.play(SystemSoundType.alert);
+    } catch (_) {}
+
+    if (!_initialized) return;
+    try {
+      final details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'lamasat_driver_orders',
+          'طلبات التوصيل الجديدة',
+          channelDescription: 'تنبيهات الطلبات الجديدة وتعديلات الطلبات',
+          importance: Importance.high,
+          priority: Priority.high,
+          playSound: true,
+          enableVibration: true,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+      );
+      await _plugin.show(
+        DateTime.now().millisecondsSinceEpoch % 100000,
+        title,
+        body,
+        details,
+      );
+    } catch (_) {}
+  }
 }

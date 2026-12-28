@@ -277,35 +277,53 @@ class RouteOptimizerService {
       return null;
     }
 
-    try {
-      final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
-        'q': '$norm, صنعاء, اليمن',
-        'format': 'json',
-        'limit': '1',
-        'accept-language': 'ar',
-      });
-      final resp = await http.get(
-        uri,
-        headers: {'User-Agent': 'LamasatDriverApp/2.3 (delivery-routing)'},
-      ).timeout(const Duration(seconds: 5));
-      if (resp.statusCode == 200) {
-        final decoded = jsonDecode(resp.body);
-        if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
-          final first = decoded.first as Map;
-          final lat = double.tryParse(first['lat']?.toString() ?? '');
-          final lng = double.tryParse(first['lon']?.toString() ?? '');
-          if (_isValidYemenCoord(lat, lng)) {
-            final display = (first['name'] ?? first['display_name'] ?? norm)
-                .toString()
-                .split(',')
-                .first
-                .trim();
-            cache[key] = {'lat': lat, 'lng': lng, 'label': display};
-            return (lat!, lng!, display);
+    // Build candidate queries: first extracted key landmarks/streets, then cleaned address
+    final candidates = <String>[];
+    final phraseRegex = RegExp(
+      r'(?:شارع|جوله|فندق|مستشفي|حي|سوق|جامعه|كليه|محطه|مسجد|جامع|مول)\s+[\u0621-\u064A0-9]+(?:\s+[\u0621-\u064A0-9]+)?',
+    );
+    for (final m in phraseRegex.allMatches(norm)) {
+      final phrase = m.group(0)?.trim() ?? '';
+      if (phrase.length >= 5 && !candidates.contains(phrase)) {
+        candidates.add(phrase);
+      }
+    }
+    final cleanedNoCity = norm.replaceAll(RegExp(r'\bصنعاء\b'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (cleanedNoCity.length >= 3 && !candidates.contains(cleanedNoCity)) {
+      candidates.add(cleanedNoCity);
+    }
+
+    for (final query in candidates.take(3)) {
+      try {
+        final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
+          'q': '$query, صنعاء, اليمن',
+          'format': 'json',
+          'limit': '1',
+          'accept-language': 'ar',
+        });
+        final resp = await http.get(
+          uri,
+          headers: {'User-Agent': 'LamasatDriverApp/2.3 (delivery-routing)'},
+        ).timeout(const Duration(seconds: 5));
+        if (resp.statusCode == 200) {
+          final decoded = jsonDecode(resp.body);
+          if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
+            final first = decoded.first as Map;
+            final lat = double.tryParse(first['lat']?.toString() ?? '');
+            final lng = double.tryParse(first['lon']?.toString() ?? '');
+            if (_isValidYemenCoord(lat, lng)) {
+              final display = (first['name'] ?? first['display_name'] ?? query)
+                  .toString()
+                  .split(',')
+                  .first
+                  .trim();
+              cache[key] = {'lat': lat, 'lng': lng, 'label': display};
+              return (lat!, lng!, display);
+            }
           }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
     return null;
   }
 

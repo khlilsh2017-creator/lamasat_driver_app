@@ -7,9 +7,11 @@ import '../models/driver_models.dart';
 import '../utils/financial_utils.dart';
 import '../utils/text_link_utils.dart';
 import 'api_client.dart';
+import 'fcm_service.dart';
 import 'notification_service.dart';
 import 'offline_cache_service.dart';
 import 'offline_queue_service.dart';
+import 'order_diff_service.dart';
 
 class ActionResult {
   final bool success;
@@ -63,7 +65,15 @@ class DriverController extends ChangeNotifier {
   String? _lastError;
 
   final Set<int> _knownOrderIds = {};
+  final List<OrderChangeAlert> _pendingAlerts = [];
   bool _hasInitialOrderSnapshot = false;
+
+  bool get hasPendingAlerts => _pendingAlerts.isNotEmpty;
+
+  OrderChangeAlert? consumeNextAlert() {
+    if (_pendingAlerts.isEmpty) return null;
+    return _pendingAlerts.removeAt(0);
+  }
   Timer? _pollingTimer;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
 
@@ -108,11 +118,19 @@ class DriverController extends ChangeNotifier {
   int get pendingReturnsCount =>
       returnRequests.where((r) => r.status == 'pending' && !r.hasPendingSync).length;
 
-  int get activePendingOrdersCount =>
-      allOrders.where((o) => FinancialUtils.isActivePendingOrder(o)).length;
+  int get activePendingOrdersCount => activeOrdersForPeriod().length;
 
-  List<DriverOrder> get activePendingOrders =>
-      allOrders.where((o) => FinancialUtils.isActivePendingOrder(o)).toList();
+  List<DriverOrder> get activePendingOrders => activeOrdersForPeriod();
+
+  List<DriverOrder> activeOrdersForPeriod([String? period]) {
+    final target = period ?? _periodFilter;
+    return allOrders
+        .where((o) => _matchesPeriod(o, target) && FinancialUtils.isActivePendingOrder(o))
+        .toList();
+  }
+
+  int get currentPeriodTotalOrdersCount =>
+      allOrders.where((o) => _matchesPeriod(o, _periodFilter)).length;
 
   DashboardPeriodStats get currentPeriodStats {
     if (_periodFilter == 'all' && _account.totalDeliveries > 0) {
@@ -145,6 +163,11 @@ class DriverController extends ChangeNotifier {
   List<DriverOrder> get filteredOrders {
     final list = allOrders.where((order) {
       if (!_matchesPeriod(order, _periodFilter)) return false;
+      if (_statusFilter.isEmpty &&
+          _displaySettings.hideDeliveredByDefault &&
+          FinancialUtils.isDeliveredStatus(order.status)) {
+        return false;
+      }
       if (!_matchesStatus(order, _statusFilter)) return false;
       return true;
     }).toList();
@@ -218,6 +241,9 @@ class DriverController extends ChangeNotifier {
   }
 
   Future<void> _runPostStartupSync() async {
+    if (apiClient.activeRoute == ActiveRoute.offline) {
+      await apiClient.checkConnection();
+    }
     if (apiClient.activeRoute == ActiveRoute.offline) return;
     await _verifySessionSilently();
     if (!isLoggedIn) return;
@@ -225,9 +251,10 @@ class DriverController extends ChangeNotifier {
       await queue.syncAllFifo();
     }
     await Future.wait([
-      refreshOrders(silent: true),
+      refreshOrders(silent: _orders.isNotEmpty),
       refreshMeta(),
       refreshReturnRequests(silent: true),
+      registerFcmToken(),
     ]);
   }
 
@@ -251,7 +278,7 @@ class DriverController extends ChangeNotifier {
 
   void _startPolling() {
     _pollingTimer?.cancel();
-    _pollingTimer = Timer.periodic(const Duration(seconds: 45), (_) async {
+    _pollingTimer = Timer.periodic(const Duration(seconds: 20), (_) async {
       if (!isLoggedIn) return;
       if (apiClient.activeRoute == ActiveRoute.offline) {
         await apiClient.checkConnection();
@@ -282,20 +309,7 @@ class DriverController extends ChangeNotifier {
           ? DriverAccount.fromJson(Map<String, dynamic>.from(data['account']))
           : _account;
 
-      if (_hasInitialOrderSnapshot) {
-        final newActive = incomingOrders.where((o) {
-          return !_knownOrderIds.contains(o.id) && FinancialUtils.isActivePendingOrder(o);
-        }).toList();
-
-        if (newActive.isNotEmpty) {
-          await NotificationService.notifyNewOrders(
-            count: newActive.length,
-            firstCustomer: newActive.first.customerName,
-            firstOrderId: newActive.first.id,
-          );
-        }
-      }
-
+      await _detectAndNotifyChanges(incomingOrders);
       _orders = incomingOrders;
       _account = incomingAccount;
       _knownOrderIds
@@ -308,6 +322,68 @@ class DriverController extends ChangeNotifier {
       await cache.saveAccount(_account);
       notifyListeners();
     } catch (_) {}
+  }
+
+  Future<void> _detectAndNotifyChanges(List<DriverOrder> incomingOrders) async {
+    if (!_hasInitialOrderSnapshot || _orders.isEmpty) return;
+
+    final detected = OrderDiffService.detectChanges(
+      previous: _orders,
+      incoming: incomingOrders,
+    );
+    if (detected.isEmpty) return;
+
+    final newAlerts = detected.where((a) => a.isNewOrder).toList();
+    final modAlerts = detected.where((a) => !a.isNewOrder).toList();
+
+    if (_displaySettings.enableOrderNotifications) {
+      if (newAlerts.isNotEmpty) {
+        await NotificationService.notifyNewOrders(
+          count: newAlerts.length,
+          firstCustomer: newAlerts.first.customerName,
+          firstOrderId: newAlerts.first.orderId,
+        );
+      }
+
+      for (final mod in modAlerts) {
+        await NotificationService.notifyOrderModified(
+          orderId: mod.orderId,
+          customerName: mod.customerName,
+          summaryLines: mod.changes.map((c) => c.shortSummary).toList(),
+        );
+      }
+    }
+
+    if (_displaySettings.enableOrderChangePopup) {
+      for (final alert in detected) {
+        final alreadyQueued = _pendingAlerts.any(
+          (e) => e.orderId == alert.orderId && e.isNewOrder == alert.isNewOrder,
+        );
+        if (!alreadyQueued) {
+          _pendingAlerts.add(alert);
+        }
+      }
+    }
+  }
+
+  Future<void> registerFcmToken() async {
+    if (_session == null || apiClient.activeRoute == ActiveRoute.offline) return;
+    await FcmService.registerTokenWithServer(
+      apiClient: apiClient,
+      driverId: _session!.id,
+    );
+  }
+
+  Future<void> handleIncomingPushMessage({String? title, String? body}) async {
+    if (!isLoggedIn) return;
+    if (_displaySettings.enableOrderNotifications &&
+        ((title != null && title.trim().isNotEmpty) || (body != null && body.trim().isNotEmpty))) {
+      await NotificationService.showRemoteNotification(
+        title: (title != null && title.trim().isNotEmpty) ? title.trim() : 'تحديث جديد من لمسات منزلية',
+        body: (body != null && body.trim().isNotEmpty) ? body.trim() : 'اضغط لمراجعة الطلبات',
+      );
+    }
+    await refreshOrders(silent: true);
   }
 
   Future<void> _verifySessionSilently() async {
@@ -377,6 +453,7 @@ class DriverController extends ChangeNotifier {
         refreshOrders(silent: true),
         refreshMeta(),
         refreshReturnRequests(silent: true),
+        registerFcmToken(),
       ]);
 
       return const ActionResult(success: true, message: 'تم تسجيل الدخول بنجاح');
@@ -459,7 +536,9 @@ class DriverController extends ChangeNotifier {
         },
       );
       if (data is Map) {
-        _orders = _parseOrdersList(data['orders']);
+        final incomingOrders = _parseOrdersList(data['orders']);
+        await _detectAndNotifyChanges(incomingOrders);
+        _orders = incomingOrders;
         if (data['account'] is Map) {
           _account = DriverAccount.fromJson(Map<String, dynamic>.from(data['account']));
         }

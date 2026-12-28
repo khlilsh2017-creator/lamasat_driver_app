@@ -19,16 +19,38 @@ class RouteMapScreen extends StatefulWidget {
 class _RouteMapScreenState extends State<RouteMapScreen> {
   bool _loading = true;
   bool _searchingOnline = false;
+  late String _selectedPeriod;
   RoutePlanResult? _plan;
+
+  static const List<(String, String)> _periodOptions = [
+    ('today', 'اليوم'),
+    ('last2days', 'آخر يومين'),
+    ('week', 'الأسبوع'),
+    ('month', 'الشهر'),
+    ('all', 'الكل'),
+  ];
 
   @override
   void initState() {
     super.initState();
+    _selectedPeriod = widget.controller.periodFilter.isEmpty
+        ? 'today'
+        : widget.controller.periodFilter;
     _buildRoute();
   }
 
   List<DriverOrder> _getActiveOrders() {
-    return widget.controller.activePendingOrders;
+    return widget.controller
+        .activeOrdersForPeriod(_selectedPeriod)
+        .where((o) => !FinancialUtils.isDeliveredStatus(o.status) && !FinancialUtils.isFinalStatus(o.status))
+        .toList();
+  }
+
+  String _periodLabel(String key) {
+    for (final opt in _periodOptions) {
+      if (opt.$1 == key) return opt.$2;
+    }
+    return 'اليوم';
   }
 
   Future<void> _buildRoute({bool useNominatim = false}) async {
@@ -141,13 +163,16 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                       children: [
                         Icon(Icons.route_rounded, size: 64, color: theme.colorScheme.primary),
                         const SizedBox(height: 12),
+                        _buildPeriodBar(context),
+                        const SizedBox(height: 16),
                         Text(
-                          'لا توجد طلبات مفتوحة لترتيبها حالياً',
+                          'لا توجد طلبات غير موصلة في فترة (${_periodLabel(_selectedPeriod)})',
                           style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                          textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'جميع طلبات اليوم تم تسليمها أو لا توجد طلبات مسندة.',
+                          'الطلبات الموصلة مستبعدة تلقائياً من المسار. يمكنك تغيير الفترة من الأعلى.',
                           style: theme.textTheme.bodySmall,
                           textAlign: TextAlign.center,
                         ),
@@ -160,6 +185,8 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
                     children: [
+                      _buildPeriodBar(context),
+                      const SizedBox(height: 10),
                       _buildSummaryCard(context, plan),
                       const SizedBox(height: 12),
 
@@ -217,6 +244,31 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
     );
   }
 
+  Widget _buildPeriodBar(BuildContext context) {
+    return SizedBox(
+      height: 38,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: _periodOptions.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (ctx, i) {
+          final opt = _periodOptions[i];
+          final selected = _selectedPeriod == opt.$1;
+          return ChoiceChip(
+            label: Text(opt.$2, style: const TextStyle(fontSize: 12.5)),
+            selected: selected,
+            visualDensity: VisualDensity.compact,
+            onSelected: (v) {
+              if (!v || selected) return;
+              setState(() => _selectedPeriod = opt.$1);
+              _buildRoute();
+            },
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildSummaryCard(BuildContext context, RoutePlanResult plan) {
     final theme = Theme.of(context);
     final exactCount = plan.orderedStops.where((s) => s.accuracy == LocationAccuracyLevel.exact).length;
@@ -260,6 +312,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                     color: const Color(0xFF4F46E5),
                   ),
               ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'الفترة: ${_periodLabel(_selectedPeriod)} • الطلبات الموصلة مستبعدة تلقائياً من المسار',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontSize: 11.5,
+              ),
             ),
           ],
         ),

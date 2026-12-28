@@ -125,23 +125,24 @@ class OrdersScreen extends StatelessWidget {
                               Wrap(
                                 spacing: 6,
                                 children: [
-                                  FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: Colors.white.withAlpha(42),
-                                      foregroundColor: Colors.white,
-                                      minimumSize: const Size(0, 38),
-                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  if (settings.showRouteMapButton)
+                                    FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: Colors.white.withAlpha(42),
+                                        foregroundColor: Colors.white,
+                                        minimumSize: const Size(0, 38),
+                                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                                      ),
+                                      onPressed: () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => RouteMapScreen(controller: controller),
+                                          ),
+                                        );
+                                      },
+                                      icon: const Icon(Icons.route_rounded, size: 18),
+                                      label: const Text('مسار اليوم'),
                                     ),
-                                    onPressed: () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => RouteMapScreen(controller: controller),
-                                        ),
-                                      );
-                                    },
-                                    icon: const Icon(Icons.route_rounded, size: 18),
-                                    label: const Text('مسار اليوم'),
-                                  ),
                                   FilledButton.icon(
                                     style: FilledButton.styleFrom(
                                       backgroundColor: Colors.white,
@@ -214,7 +215,7 @@ class OrdersScreen extends StatelessWidget {
                           icon: Icons.local_shipping_rounded,
                           color: const Color(0xFF2563EB),
                           label: 'إجمالي الطلبات ($periodLabel)',
-                          value: '${stats.deliveriesCount}',
+                          value: '${controller.currentPeriodTotalOrdersCount} (موصل ${stats.deliveriesCount})',
                         ),
                         _MiniStatTile(
                           icon: Icons.monetization_on_outlined,

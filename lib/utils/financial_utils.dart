@@ -6,7 +6,12 @@ import '../models/driver_models.dart';
 class FinancialUtils {
   static const Set<String> finalStatuses = {
     'تم التسليم',
+    'تم التوصيل',
+    'مكتمل',
+    'فشل',
     'فشل التسليم',
+    'فشل التوصيل',
+    'مرتجع',
     'مرتجع جزئي',
     'مرتجع كلي',
     'ملغي',
@@ -16,7 +21,7 @@ class FinancialUtils {
 
   static bool isDeliveredStatus(String status) {
     final s = status.trim();
-    return s == 'تم التسليم' || s == 'تم التوصيل';
+    return s == 'تم التسليم' || s == 'تم التوصيل' || s == 'مكتمل';
   }
 
   static bool isActivePendingOrder(DriverOrder order) => !isFinalStatus(order.status);

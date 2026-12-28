@@ -25,6 +25,30 @@ class SwipeCardsScreen extends StatefulWidget {
 class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
   final PageController _pageController = PageController(viewportFraction: 0.92);
   int _currentIndex = 0;
+  late String _selectedPeriod;
+
+  static const List<(String, String)> _periodOptions = [
+    ('today', 'اليوم'),
+    ('last2days', 'آخر يومين'),
+    ('week', 'الأسبوع'),
+    ('month', 'الشهر'),
+    ('all', 'الكل'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedPeriod = widget.controller.periodFilter.isEmpty
+        ? 'all'
+        : widget.controller.periodFilter;
+  }
+
+  String _periodLabel(String key) {
+    for (final opt in _periodOptions) {
+      if (opt.$1 == key) return opt.$2;
+    }
+    return 'الكل';
+  }
 
   @override
   void dispose() {
@@ -69,45 +93,85 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
       builder: (context, _) {
         final settings = widget.controller.displaySettings;
         final orders = widget.initialOrders != null
-            ? widget.controller.allOrders
+            ? widget.controller
+                .activeOrdersForPeriod(_selectedPeriod)
                 .where((o) => widget.initialOrders!.any((init) => init.id == o.id))
-                .where((o) => FinancialUtils.isActivePendingOrder(o))
                 .toList()
-            : widget.controller.activePendingOrders;
+            : widget.controller.activeOrdersForPeriod(_selectedPeriod);
 
         final theme = Theme.of(context);
         final safeIndex = orders.isEmpty ? 0 : _currentIndex.clamp(0, orders.length - 1);
+        final periodTitle = _periodLabel(_selectedPeriod);
+
+        final periodBar = Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _periodOptions.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (ctx, i) {
+                final opt = _periodOptions[i];
+                final isSelected = _selectedPeriod == opt.$1;
+                return ChoiceChip(
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
+                  selected: isSelected,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) {
+                    if (!v || isSelected) return;
+                    setState(() {
+                      _selectedPeriod = opt.$1;
+                      _currentIndex = 0;
+                    });
+                    if (_pageController.hasClients) {
+                      _pageController.jumpToPage(0);
+                    }
+                  },
+                );
+              },
+            ),
+          ),
+        );
 
         return Scaffold(
           appBar: AppBar(
             title: Text(
               orders.isEmpty
-                  ? 'وضع البطاقات السريعة'
-                  : 'البطاقات السريعة (${safeIndex + 1} / ${orders.length})',
+                  ? 'البطاقات السريعة • $periodTitle'
+                  : 'البطاقات • $periodTitle (${safeIndex + 1} / ${orders.length})',
             ),
           ),
-          body: orders.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.celebration_rounded, size: 64, color: theme.colorScheme.primary),
-                        const SizedBox(height: 12),
-                        Text(
-                          'لا توجد طلبات نشطة حالياً!',
-                          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+          body: Column(
+            children: [
+              periodBar,
+              Expanded(
+                child: orders.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.celebration_rounded, size: 64, color: theme.colorScheme.primary),
+                              const SizedBox(height: 12),
+                              Text(
+                                'لا توجد طلبات نشطة في فترة ($periodTitle)',
+                                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'يمكنك اختيار فترة أخرى من الأعلى.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 8),
-                        const Text('تم إنجاز جميع الطلبات المسندة إليك.'),
-                      ],
-                    ),
-                  ),
-                )
-              : Column(
-                  children: [
-                    Expanded(
+                      )
+                    : Column(
+                        children: [
+                          Expanded(
                       child: PageView.builder(
                         controller: _pageController,
                         itemCount: orders.length,
@@ -353,8 +417,11 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                         ],
                       ),
                     ),
-                  ],
-                ),
+                        ],
+                      ),
+              ),
+            ],
+          ),
         );
       },
     );

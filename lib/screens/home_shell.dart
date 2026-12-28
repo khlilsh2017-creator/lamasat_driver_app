@@ -8,6 +8,7 @@ import 'orders_screen.dart';
 import 'profile_screen.dart';
 import 'returns_screen.dart';
 import 'search_screen.dart';
+import '../widgets/order_change_dialog.dart';
 import 'stats_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -19,13 +20,58 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
+  bool _isShowingChangeDialog = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowWelcome());
+    WidgetsBinding.instance.addObserver(this);
+    widget.controller.addListener(_onControllerUpdated);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      widget.controller.refreshOrders(silent: widget.controller.allOrders.isNotEmpty);
+      _maybeShowWelcome();
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerUpdated);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _onControllerUpdated() {
+    if (!mounted || _isShowingChangeDialog) return;
+    if (widget.controller.hasPendingAlerts) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _drainAlerts());
+    }
+  }
+
+  Future<void> _drainAlerts() async {
+    if (!mounted || _isShowingChangeDialog) return;
+    _isShowingChangeDialog = true;
+    try {
+      while (mounted && widget.controller.hasPendingAlerts) {
+        final next = widget.controller.consumeNextAlert();
+        if (next == null) break;
+        await OrderChangeDialog.show(
+          context,
+          controller: widget.controller,
+          alert: next,
+        );
+      }
+    } finally {
+      _isShowingChangeDialog = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.controller.isLoggedIn) {
+      widget.controller.refreshOrders(silent: true);
+    }
   }
 
   Future<void> _maybeShowWelcome() async {

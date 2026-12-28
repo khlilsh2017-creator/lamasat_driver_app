@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "953096430757",
+    "project_id": "ibn-al-mukhtar-pos",
+    "storage_bucket": "ibn-al-mukhtar-pos.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:953096430757:android:013d91b1672f042364994c",
+        "android_client_info": {
+          "package_name": "com.ibnalmukhtar.driver"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDvatPnLkonGkRysRoqbLVmFkAzQfgI_Fw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:953096430757:android:0e91d6a5eccbea7364994c",
+        "android_client_info": {
+          "package_name": "com.ibnalmukhtar.pos"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDvatPnLkonGkRysRoqbLVmFkAzQfgI_Fw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

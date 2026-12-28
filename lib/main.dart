@@ -4,6 +4,7 @@ import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
 import 'services/api_client.dart';
 import 'services/driver_controller.dart';
+import 'services/fcm_service.dart';
 import 'services/notification_service.dart';
 import 'services/offline_cache_service.dart';
 import 'theme/app_theme.dart';
@@ -15,6 +16,21 @@ Future<void> main() async {
   final apiClient = ApiClient();
   final cache = OfflineCacheService();
   final controller = DriverController(apiClient: apiClient, cache: cache);
+
+  await FcmService.init(
+    onForegroundMessage: (msg) {
+      controller.handleIncomingPushMessage(
+        title: msg.notification?.title ?? msg.data['title']?.toString(),
+        body: msg.notification?.body ?? msg.data['body']?.toString(),
+      );
+    },
+    onMessageOpenedApp: (_) {
+      controller.refreshOrders(silent: true);
+    },
+    onTokenRefresh: (_) {
+      controller.registerFcmToken();
+    },
+  );
 
   runApp(LamasatDriverApp(controller: controller));
   controller.bootstrap();

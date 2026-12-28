@@ -62,6 +62,10 @@ class DisplaySettings {
   final bool showQuickStatusButtons;
   final bool showModificationsBanner;
   final bool showOrderDate;
+  final bool hideDeliveredByDefault;
+  final bool enableOrderNotifications;
+  final bool enableOrderChangePopup;
+  final bool showRouteMapButton;
 
   const DisplaySettings({
     this.cardDensity = CardDensity.detailed,
@@ -83,6 +87,10 @@ class DisplaySettings {
     this.showQuickStatusButtons = true,
     this.showModificationsBanner = true,
     this.showOrderDate = true,
+    this.hideDeliveredByDefault = false,
+    this.enableOrderNotifications = true,
+    this.enableOrderChangePopup = true,
+    this.showRouteMapButton = true,
   });
 
   Color get accentColor => AccentPreset.colorForKey(accentKey);
@@ -107,6 +115,10 @@ class DisplaySettings {
     bool? showQuickStatusButtons,
     bool? showModificationsBanner,
     bool? showOrderDate,
+    bool? hideDeliveredByDefault,
+    bool? enableOrderNotifications,
+    bool? enableOrderChangePopup,
+    bool? showRouteMapButton,
   }) {
     return DisplaySettings(
       cardDensity: cardDensity ?? this.cardDensity,
@@ -128,6 +140,10 @@ class DisplaySettings {
       showQuickStatusButtons: showQuickStatusButtons ?? this.showQuickStatusButtons,
       showModificationsBanner: showModificationsBanner ?? this.showModificationsBanner,
       showOrderDate: showOrderDate ?? this.showOrderDate,
+      hideDeliveredByDefault: hideDeliveredByDefault ?? this.hideDeliveredByDefault,
+      enableOrderNotifications: enableOrderNotifications ?? this.enableOrderNotifications,
+      enableOrderChangePopup: enableOrderChangePopup ?? this.enableOrderChangePopup,
+      showRouteMapButton: showRouteMapButton ?? this.showRouteMapButton,
     );
   }
 
@@ -151,6 +167,10 @@ class DisplaySettings {
         'show_quick_status_buttons': showQuickStatusButtons,
         'show_modifications_banner': showModificationsBanner,
         'show_order_date': showOrderDate,
+        'hide_delivered_by_default': hideDeliveredByDefault,
+        'enable_order_notifications': enableOrderNotifications,
+        'enable_order_change_popup': enableOrderChangePopup,
+        'show_route_map_button': showRouteMapButton,
       };
 
   factory DisplaySettings.fromJson(Map<String, dynamic> json) {
@@ -197,6 +217,10 @@ class DisplaySettings {
       showQuickStatusButtons: json['show_quick_status_buttons'] != false,
       showModificationsBanner: json['show_modifications_banner'] != false,
       showOrderDate: json['show_order_date'] != false,
+      hideDeliveredByDefault: json['hide_delivered_by_default'] == true,
+      enableOrderNotifications: json['enable_order_notifications'] != false,
+      enableOrderChangePopup: json['enable_order_change_popup'] != false,
+      showRouteMapButton: json['show_route_map_button'] != false,
     );
   }
 }
