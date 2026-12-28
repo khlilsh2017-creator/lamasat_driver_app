@@ -28,10 +28,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   }
 
   List<DriverOrder> _getActiveOrders() {
-    return widget.controller.orders.where((o) {
-      final st = FinancialUtils.normalizeStatus(o.status);
-      return st != 'تم التوصيل' && st != 'فشل' && st != 'ملغي';
-    }).toList();
+    return widget.controller.activePendingOrders;
   }
 
   Future<void> _buildRoute({bool useNominatim = false}) async {
@@ -366,7 +363,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
                               ),
                             ),
                             Text(
-                              FinancialUtils.formatCurrency(due),
+                              FinancialUtils.formatAmount(due),
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 fontSize: 13,
