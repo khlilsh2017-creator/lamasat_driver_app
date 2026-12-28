@@ -126,19 +126,21 @@ class _StatsScreenState extends State<StatsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Row(
+                Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      '💰 الرصيد الكلي للمندوب',
-                      style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w600),
+                      account.balance < 0
+                          ? '💰 مستحق لك عند المحل'
+                          : '💰 الرصيد المستحق عليك للمحل',
+                      style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600),
                     ),
-                    Icon(Icons.insights_rounded, color: Color(0xFF38BDF8)),
+                    const Icon(Icons.insights_rounded, color: Color(0xFF38BDF8)),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  FinancialUtils.formatAmount(account.balance),
+                  FinancialUtils.formatAmount(account.balance.abs()),
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 28,

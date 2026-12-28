@@ -85,10 +85,12 @@ class OrdersScreen extends StatelessWidget {
                             children: [
                               const Icon(Icons.account_balance_wallet_rounded, color: Colors.white70, size: 18),
                               const SizedBox(width: 6),
-                              const Expanded(
+                              Expanded(
                                 child: Text(
-                                  'المبلغ المستحق عليك للمحل',
-                                  style: TextStyle(
+                                  account.balance < 0
+                                      ? 'مستحق لك عند المحل'
+                                      : 'المبلغ المستحق عليك للمحل',
+                                  style: const TextStyle(
                                     color: Colors.white70,
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
@@ -98,73 +100,85 @@ class OrdersScreen extends StatelessWidget {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                 decoration: BoxDecoration(
-                                  color: Colors.white.withAlpha(35),
+                                  color: account.balance < 0
+                                      ? const Color(0xFF22C55E).withAlpha(65)
+                                      : Colors.white.withAlpha(35),
                                   borderRadius: BorderRadius.circular(999),
                                 ),
-                                child: const Text(
-                                  'إجمالي كلي',
-                                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                child: Text(
+                                  account.balance < 0 ? 'رصيد لك' : 'إجمالي كلي',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  FinancialUtils.formatAmount(account.balance.abs()),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
+                          const SizedBox(height: 6),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Text(
+                              FinancialUtils.formatAmount(account.balance.abs()),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.2,
                               ),
-                              Wrap(
-                                spacing: 6,
-                                children: [
-                                  if (settings.showRouteMapButton)
-                                    FilledButton.icon(
-                                      style: FilledButton.styleFrom(
-                                        backgroundColor: Colors.white.withAlpha(42),
-                                        foregroundColor: Colors.white,
-                                        minimumSize: const Size(0, 38),
-                                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                                      ),
-                                      onPressed: () {
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) => RouteMapScreen(controller: controller),
-                                          ),
-                                        );
-                                      },
-                                      icon: const Icon(Icons.route_rounded, size: 18),
-                                      label: const Text('مسار اليوم'),
-                                    ),
-                                  FilledButton.icon(
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              if (settings.showRouteMapButton) ...[
+                                Expanded(
+                                  child: FilledButton.icon(
                                     style: FilledButton.styleFrom(
-                                      backgroundColor: Colors.white,
-                                      foregroundColor: theme.colorScheme.primary,
-                                      minimumSize: const Size(0, 38),
+                                      backgroundColor: Colors.white.withAlpha(42),
+                                      foregroundColor: Colors.white,
+                                      minimumSize: const Size(0, 40),
                                       padding: const EdgeInsets.symmetric(horizontal: 10),
                                     ),
                                     onPressed: () {
                                       Navigator.of(context).push(
                                         MaterialPageRoute(
-                                          builder: (_) => SwipeCardsScreen(controller: controller),
+                                          builder: (_) => RouteMapScreen(controller: controller),
                                         ),
                                       );
                                     },
-                                    icon: const Icon(Icons.style_rounded, size: 18),
-                                    label: Text('البطاقات (${controller.activePendingOrdersCount})'),
+                                    icon: const Icon(Icons.route_rounded, size: 18),
+                                    label: const Text(
+                                      'مسار اليوم',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                ],
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.white,
+                                    foregroundColor: theme.colorScheme.primary,
+                                    minimumSize: const Size(0, 40),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => SwipeCardsScreen(controller: controller),
+                                      ),
+                                    );
+                                  },
+                                  icon: const Icon(Icons.style_rounded, size: 18),
+                                  label: Text(
+                                    'البطاقات (${controller.activePendingOrdersCount})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
@@ -1247,8 +1261,16 @@ class _RichOrderCard extends StatelessWidget {
                             minimumSize: const Size(0, 40),
                             padding: const EdgeInsets.symmetric(horizontal: 8),
                           ),
-                          onPressed: () => _openDeliveryAction(context, 'تم التوصيل'),
-                          icon: const Icon(Icons.check_circle_outline, size: 17),
+                          onPressed: controller.isOrderSubmitting(order.id)
+                              ? null
+                              : () => _openDeliveryAction(context, 'تم التوصيل'),
+                          icon: controller.isOrderSubmitting(order.id)
+                              ? const SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.check_circle_outline, size: 17),
                           label: const Text('تم التوصيل', style: TextStyle(fontSize: 12.5)),
                         ),
                       ),

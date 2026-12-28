@@ -491,6 +491,24 @@ class DriverAccount {
         lastSettlementDate: json['last_settlement_date']?.toString(),
       );
 
+  DriverAccount copyWith({
+    double? balance,
+    int? totalDeliveries,
+    double? totalFees,
+    double? totalCollected,
+    double? totalPaidToShop,
+    String? lastSettlementDate,
+  }) {
+    return DriverAccount(
+      balance: balance ?? this.balance,
+      totalDeliveries: totalDeliveries ?? this.totalDeliveries,
+      totalFees: totalFees ?? this.totalFees,
+      totalCollected: totalCollected ?? this.totalCollected,
+      totalPaidToShop: totalPaidToShop ?? this.totalPaidToShop,
+      lastSettlementDate: lastSettlementDate ?? this.lastSettlementDate,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
         'balance': balance,
         'total_deliveries': totalDeliveries,

@@ -65,8 +65,11 @@ class DriverController extends ChangeNotifier {
   String? _lastError;
 
   final Set<int> _knownOrderIds = {};
+  final Set<int> _submittingOrderIds = {};
   final List<OrderChangeAlert> _pendingAlerts = [];
   bool _hasInitialOrderSnapshot = false;
+
+  bool isOrderSubmitting(int orderId) => _submittingOrderIds.contains(orderId);
 
   bool get hasPendingAlerts => _pendingAlerts.isNotEmpty;
 
@@ -692,6 +695,21 @@ class DriverController extends ChangeNotifier {
     return _summaries[period == 'today' ? 'day' : period];
   }
 
+  double _rateForCurrencyId(int? currencyId) {
+    if (currencyId == null) return baseCurrency.rateToBase;
+    for (final c in currencies) {
+      if (c.id == currencyId) return c.rateToBase > 0 ? c.rateToBase : 1.0;
+    }
+    return baseCurrency.rateToBase;
+  }
+
+  Future<void> _refreshActiveSummariesInBackground() async {
+    final periods = _summaries.keys.isEmpty ? ['day', 'week'] : _summaries.keys.toList();
+    for (final p in periods) {
+      unawaited(fetchSummary(p));
+    }
+  }
+
   Future<ActionResult> submitDeliveryUpdate({
     required DriverOrder order,
     required String deliveryStatus,
@@ -703,14 +721,26 @@ class DriverController extends ChangeNotifier {
     int? walletCurrencyId,
     String notes = '',
   }) async {
-    if (FinancialUtils.isFinalStatus(order.status)) {
+    if (_submittingOrderIds.contains(order.id)) {
+      return const ActionResult(
+        success: false,
+        message: 'جاري معالجة هذا الطلب بالفعل...',
+      );
+    }
+
+    final latestOrder = findOrderById(order.id) ?? order;
+    if (FinancialUtils.isFinalStatus(latestOrder.status)) {
       return const ActionResult(
         success: false,
         message: 'هذا الطلب منتهٍ بالفعل ولا يمكن تعديله',
       );
     }
 
+    _submittingOrderIds.add(order.id);
+
     final opId = OfflineQueueService.generateOperationId('del');
+    final isDelivered = deliveryStatus == 'تم التوصيل';
+    final effectiveCashCurrencyId = cashCurrencyId ?? baseCurrency.id;
     final payload = <String, dynamic>{
       'order_id': order.id,
       'delivery_status': deliveryStatus,
@@ -718,53 +748,95 @@ class DriverController extends ChangeNotifier {
       'operation_id': opId,
     };
 
-    if (deliveryStatus == 'تم التوصيل') {
+    if (isDelivered) {
       payload['payment_method'] = paymentMethod ?? 'نقدي';
       payload['cash_collected'] = cashCollected;
       payload['wallet_collected'] = walletCollected;
       payload['wallet_id'] = walletId;
-      payload['cash_currency_id'] = cashCurrencyId ?? baseCurrency.id;
+      payload['cash_currency_id'] = effectiveCashCurrencyId;
       payload['wallet_currency_id'] = walletCurrencyId ?? baseCurrency.id;
     }
 
-    if (apiClient.activeRoute == ActiveRoute.offline || queue.hasPendingOperations) {
-      await queue.enqueueDeliveryUpdate(payload);
-      notifyListeners();
-      return const ActionResult(
-        success: true,
-        queuedOffline: true,
-        message: 'تم حفظ التحديث محلياً وستتم مزامنته تلقائياً فور عودة الاتصال',
+    // Snapshot before optimistic update so we can roll back cleanly on server rejection
+    final prevAccount = _account;
+    final orderIdx = _orders.indexWhere((o) => o.id == order.id);
+    final prevOrder = orderIdx != -1 ? _orders[orderIdx] : null;
+
+    // Instant optimistic UI & balance update (matches server: balance += cashBase - deliveryFee)
+    final cashBase = isDelivered ? cashCollected * _rateForCurrencyId(effectiveCashCurrencyId) : 0.0;
+    final feeBase = isDelivered ? latestOrder.deliveryFee : 0.0;
+    if (orderIdx != -1) {
+      _orders[orderIdx] = _orders[orderIdx].copyWith(
+        status: isDelivered ? 'تم التسليم' : deliveryStatus,
+        deliveryNotes: notes.trim().isNotEmpty ? notes.trim() : _orders[orderIdx].deliveryNotes,
+        actualCollected: isDelivered ? cashBase : _orders[orderIdx].actualCollected,
       );
     }
+    if (isDelivered) {
+      final balanceDelta = cashBase - feeBase;
+      _account = _account.copyWith(
+        balance: _account.balance + balanceDelta,
+        totalDeliveries: _account.totalDeliveries + 1,
+        totalCollected: _account.totalCollected + cashBase,
+        totalFees: _account.totalFees + feeBase,
+      );
+    }
+    notifyListeners();
+    unawaited(cache.saveOrders(_orders));
+    unawaited(cache.saveAccount(_account));
 
     try {
-      await apiClient.post('/driver/update-delivery', payload, operationId: opId);
-      await refreshOrders(silent: true);
-      return const ActionResult(
-        success: true,
-        message: 'تم تحديث حالة التوصيل بنجاح',
-      );
-    } on ApiException catch (e) {
-      if (e.isNetworkError) {
+      if (apiClient.activeRoute == ActiveRoute.offline || queue.hasPendingOperations) {
         await queue.enqueueDeliveryUpdate(payload);
         notifyListeners();
-        return ActionResult(
+        return const ActionResult(
           success: true,
           queuedOffline: true,
-          message: e.isTimeout
-              ? 'انتهت المهلة — تم حفظ العملية في طابور المزامنة الآمن لمنع التكرار'
-              : 'انقطع الاتصال — تم حفظ التحديث محلياً وسيتم إرساله تلقائياً',
+          message: 'تم تحديث الرصيد وحفظ العملية محلياً للمزامنة فور عودة الاتصال',
         );
       }
-      return ActionResult(success: false, message: e.message);
-    } catch (_) {
-      await queue.enqueueDeliveryUpdate(payload);
+
+      try {
+        await apiClient.post('/driver/update-delivery', payload, operationId: opId);
+        await refreshOrders(silent: true);
+        unawaited(_refreshActiveSummariesInBackground());
+        return const ActionResult(
+          success: true,
+          message: 'تم تحديث حالة التوصيل والرصيد بنجاح',
+        );
+      } on ApiException catch (e) {
+        if (e.isNetworkError) {
+          await queue.enqueueDeliveryUpdate(payload);
+          notifyListeners();
+          return ActionResult(
+            success: true,
+            queuedOffline: true,
+            message: e.isTimeout
+                ? 'انتهت المهلة — تم حفظ العملية في طابور المزامنة الآمن لمنع التكرار'
+                : 'انقطع الاتصال — تم تحديث الرصيد وحفظ التحديث محلياً للمزامنة التلقائية',
+          );
+        }
+        // Roll back optimistic state on explicit server rejection (4xx/409)
+        if (orderIdx != -1 && prevOrder != null && orderIdx < _orders.length) {
+          _orders[orderIdx] = prevOrder;
+        }
+        _account = prevAccount;
+        await cache.saveOrders(_orders);
+        await cache.saveAccount(_account);
+        notifyListeners();
+        return ActionResult(success: false, message: e.message);
+      } catch (_) {
+        await queue.enqueueDeliveryUpdate(payload);
+        notifyListeners();
+        return const ActionResult(
+          success: true,
+          queuedOffline: true,
+          message: 'تم حفظ التحديث في طابور المزامنة المحلي',
+        );
+      }
+    } finally {
+      _submittingOrderIds.remove(order.id);
       notifyListeners();
-      return const ActionResult(
-        success: true,
-        queuedOffline: true,
-        message: 'تم حفظ التحديث في طابور المزامنة المحلي',
-      );
     }
   }
 

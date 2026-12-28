@@ -195,6 +195,11 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
+                                    Expanded(
+                                      child: SingleChildScrollView(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
                                     Row(
                                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
@@ -334,8 +339,11 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                         thumbSize: 64,
                                       ),
                                     ],
-                                    const Spacer(),
-                                    const Divider(height: 20),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    const Divider(height: 16),
                                     Row(
                                       children: [
                                         Expanded(
@@ -343,8 +351,16 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                             style: FilledButton.styleFrom(
                                               backgroundColor: const Color(0xFF16A34A),
                                             ),
-                                            onPressed: () => _quickDeliver(order),
-                                            icon: const Icon(Icons.check_circle_outline, size: 18),
+                                            onPressed: widget.controller.isOrderSubmitting(order.id)
+                                                ? null
+                                                : () => _quickDeliver(order),
+                                            icon: widget.controller.isOrderSubmitting(order.id)
+                                                ? const SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                                  )
+                                                : const Icon(Icons.check_circle_outline, size: 18),
                                             label: const Text('تم التوصيل'),
                                           ),
                                         ),

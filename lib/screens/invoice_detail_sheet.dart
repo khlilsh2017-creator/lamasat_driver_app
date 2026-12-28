@@ -642,6 +642,16 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                         label: const Text('فشل التوصيل'),
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      tooltip: 'إضافة ملاحظة للطلب',
+                      onPressed: () => AddNoteSheet.show(
+                        context,
+                        controller: widget.controller,
+                        order: order,
+                      ),
+                      icon: const Icon(Icons.edit_note_rounded, size: 22),
+                    ),
                   ],
                 ),
               ),

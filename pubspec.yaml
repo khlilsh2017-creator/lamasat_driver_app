@@ -1,7 +1,7 @@
 name: lamasat_driver_app
 description: تطبيق مندوبي التوصيل - مندوبي لمسات منزلية (يعمل مع السيرفر المحلي LAN وقناة Cloudflare والعمل بدون إنترنت).
 publish_to: 'none'
-version: 2.5.1+13
+version: 2.5.2+14
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
