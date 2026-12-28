@@ -172,9 +172,11 @@ class ProfileScreen extends StatelessWidget {
                               content: Text(
                                 res.syncedCount > 0
                                     ? 'تمت مزامنة ${res.syncedCount} عملية (المتبقي: ${res.remainingCount})'
-                                    : (res.remainingCount == 0
-                                        ? 'لا توجد عمليات معلقة للمزامنة'
-                                        : 'تعذرت المزامنة حالياً — تأكد من الاتصال'),
+                                    : (res.permanentFailedCount > 0
+                                        ? 'يوجد ${res.permanentFailedCount} عملية مرفوضة تحتاج مراجعة الإدارة'
+                                        : (res.remainingCount == 0
+                                            ? 'لا توجد عمليات معلقة للمزامنة'
+                                            : 'تعذرت المزامنة حالياً — تأكد من الاتصال')),
                               ),
                             ),
                           );
@@ -182,6 +184,82 @@ class ProfileScreen extends StatelessWidget {
                   child: Text(controller.queue.isSyncing ? 'جاري...' : 'مزامنة'),
                 ),
               ),
+              if (controller.queue.permanentFailures.isNotEmpty) ...[
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '⚠️ عمليات مرفوضة من السيرفر (تحتاج مراجعة الإدارة):',
+                        style: TextStyle(
+                          color: Color(0xFFDC2626),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ...controller.queue.permanentFailures.map((op) {
+                        final targetId = op.payload['order_id'] ?? op.payload['return_id'] ?? '';
+                        final opLabel = op.type == 'confirm_return'
+                            ? 'تأكيد مرتجع #$targetId'
+                            : op.type == 'add_note'
+                                ? 'ملاحظة للطلب #$targetId'
+                                : 'تحديث توصيل #$targetId';
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFDC2626).withAlpha(18),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFDC2626).withAlpha(90)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(opLabel, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                              if (op.lastError != null && op.lastError!.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  op.lastError!,
+                                  style: const TextStyle(fontSize: 11.5, color: Color(0xFFDC2626)),
+                                ),
+                              ],
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  FilledButton.tonalIcon(
+                                    style: FilledButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    ),
+                                    onPressed: () => controller.retryPermanentFailedOperation(op.operationId),
+                                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                                    label: const Text('إعادة المحاولة', style: TextStyle(fontSize: 12)),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFFDC2626),
+                                      side: const BorderSide(color: Color(0xFFDC2626)),
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    ),
+                                    onPressed: () => controller.discardFailedOperation(op.operationId),
+                                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                                    label: const Text('حذف', style: TextStyle(fontSize: 12)),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -222,7 +300,7 @@ class ProfileScreen extends StatelessWidget {
         const SizedBox(height: 16),
         Center(
           child: Text(
-            'مندوبي - لمسات منزلية • الإصدار 2.7.1',
+            'مندوبي - لمسات منزلية • الإصدار 2.8.0',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),

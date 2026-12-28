@@ -240,6 +240,10 @@ class DriverController extends ChangeNotifier {
         final s = await cache.loadSummary(p);
         if (s != null) _summaries[p] = s;
       }
+      final savedAlertIds = await cache.loadKnownStoreAlertIds();
+      _knownStoreAlertIds
+        ..clear()
+        ..addAll(savedAlertIds);
       if (_orders.isNotEmpty) {
         _knownOrderIds.addAll(_orders.map((o) => o.id));
         _hasInitialOrderSnapshot = true;
@@ -265,7 +269,7 @@ class DriverController extends ChangeNotifier {
     if (apiClient.activeRoute == ActiveRoute.offline) return;
     await _verifySessionSilently();
     if (!isLoggedIn) return;
-    if (queue.hasPendingOperations) {
+    if (queue.hasActionableOperations) {
       await queue.syncAllFifo();
     }
     await Future.wait([
@@ -286,12 +290,29 @@ class DriverController extends ChangeNotifier {
       }
       final route = await apiClient.checkConnection(forceAutoLanScan: true);
       if (route != ActiveRoute.offline && isLoggedIn) {
-        if (queue.hasPendingOperations) {
+        if (queue.hasActionableOperations) {
           await queue.syncAllFifo();
         }
         await refreshOrders(silent: true);
       }
     });
+  }
+
+  void onAppPaused() {
+    _pollingTimer?.cancel();
+    _pollingTimer = null;
+  }
+
+  Future<void> onAppResumed() async {
+    if (!isLoggedIn) return;
+    _startPolling();
+    final route = await apiClient.checkConnection();
+    if (route != ActiveRoute.offline) {
+      if (queue.hasActionableOperations) {
+        await queue.syncAllFifo(bypassCircuit: true);
+      }
+      await refreshOrders(silent: true, bypassCircuit: true);
+    }
   }
 
   void _startPolling() {
@@ -300,9 +321,11 @@ class DriverController extends ChangeNotifier {
       if (!isLoggedIn) return;
       if (apiClient.activeRoute == ActiveRoute.offline) {
         await apiClient.checkConnection();
+      } else if (apiClient.activeRoute == ActiveRoute.tunnel) {
+        await apiClient.trySilentLanRecovery();
       }
       if (apiClient.activeRoute == ActiveRoute.offline) return;
-      if (queue.hasPendingOperations) {
+      if (queue.hasActionableOperations) {
         await queue.syncAllFifo();
       }
       await _silentPollForNewOrders();
@@ -327,6 +350,7 @@ class DriverController extends ChangeNotifier {
     _knownStoreAlertIds
       ..clear()
       ..addAll(incoming.map((a) => a.storeOrderId));
+    await cache.saveKnownStoreAlertIds(_knownStoreAlertIds);
 
     if (newAlerts.isNotEmpty && _displaySettings.enableOrderNotifications) {
       await NotificationService.notifyStorePendingAlerts(newAlerts);
@@ -559,7 +583,7 @@ class DriverController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshOrders({bool silent = false}) async {
+  Future<void> refreshOrders({bool silent = false, bool bypassCircuit = false}) async {
     if (_session == null) return;
     if (!silent) {
       _isLoadingOrders = true;
@@ -568,8 +592,9 @@ class DriverController extends ChangeNotifier {
     }
 
     try {
-      if (queue.hasPendingOperations && apiClient.activeRoute != ActiveRoute.offline) {
-        await queue.syncAllFifo();
+      final shouldBypass = bypassCircuit || !silent;
+      if (queue.hasActionableOperations && apiClient.activeRoute != ActiveRoute.offline) {
+        await queue.syncAllFifo(bypassCircuit: shouldBypass);
       }
       final data = await apiClient.get(
         '/driver/orders',
@@ -579,6 +604,7 @@ class DriverController extends ChangeNotifier {
           'limit': '300',
           'period': 'all',
         },
+        bypassCircuit: shouldBypass,
       );
       if (data is Map) {
         final incomingOrders = _parseOrdersList(data['orders']);
@@ -829,7 +855,7 @@ class DriverController extends ChangeNotifier {
     unawaited(cache.saveAccount(_account));
 
     try {
-      if (apiClient.activeRoute == ActiveRoute.offline || queue.hasPendingOperations) {
+      if (apiClient.activeRoute == ActiveRoute.offline || queue.hasActionableOperations) {
         await queue.enqueueDeliveryUpdate(payload);
         notifyListeners();
         return const ActionResult(
@@ -960,7 +986,7 @@ class DriverController extends ChangeNotifier {
       'operation_id': opId,
     };
 
-    if (apiClient.activeRoute == ActiveRoute.offline || queue.hasPendingOperations) {
+    if (apiClient.activeRoute == ActiveRoute.offline || queue.hasActionableOperations) {
       await queue.enqueueConfirmReturn(req.id, operationId: opId);
       notifyListeners();
       return const ActionResult(
@@ -1002,12 +1028,22 @@ class DriverController extends ChangeNotifier {
 
   Future<SyncRunResult> triggerManualSync() async {
     await apiClient.checkConnection();
-    final res = await queue.syncAllFifo();
+    final res = await queue.syncAllFifo(bypassCircuit: true);
     if (res.syncedCount > 0) {
-      await refreshOrders(silent: true);
+      await refreshOrders(silent: true, bypassCircuit: true);
       await refreshReturnRequests(silent: true);
     }
     return res;
+  }
+
+  Future<SyncRunResult> retryPermanentFailedOperation(String operationId) async {
+    await queue.retryPermanentOperation(operationId);
+    return await triggerManualSync();
+  }
+
+  Future<void> discardFailedOperation(String operationId) async {
+    await queue.removeOperation(operationId);
+    await refreshOrders(silent: true);
   }
 
   // ============ Preparation Checklist ============

@@ -752,11 +752,12 @@ class CurrencyModel {
 
 class OfflineOperation {
   final String operationId;
-  final String type; // 'update_delivery' | 'confirm_return'
+  final String type; // 'update_delivery' | 'confirm_return' | 'add_note'
   final Map<String, dynamic> payload;
   final DateTime createdAt;
   final int retryCount;
   final String? lastError;
+  final bool isPermanentFailure;
 
   const OfflineOperation({
     required this.operationId,
@@ -765,6 +766,7 @@ class OfflineOperation {
     required this.createdAt,
     this.retryCount = 0,
     this.lastError,
+    this.isPermanentFailure = false,
   });
 
   factory OfflineOperation.fromJson(Map<String, dynamic> json) => OfflineOperation(
@@ -774,6 +776,7 @@ class OfflineOperation {
         createdAt: DateTime.tryParse((json['created_at'] ?? '').toString()) ?? DateTime.now(),
         retryCount: parseInt(json['retry_count']),
         lastError: json['last_error']?.toString(),
+        isPermanentFailure: json['is_permanent_failure'] == true,
       );
 
   Map<String, dynamic> toJson() => {
@@ -783,15 +786,23 @@ class OfflineOperation {
         'created_at': createdAt.toIso8601String(),
         'retry_count': retryCount,
         'last_error': lastError,
+        'is_permanent_failure': isPermanentFailure,
       };
 
-  OfflineOperation copyWith({int? retryCount, String? lastError}) => OfflineOperation(
+  OfflineOperation copyWith({
+    int? retryCount,
+    String? lastError,
+    bool clearLastError = false,
+    bool? isPermanentFailure,
+  }) =>
+      OfflineOperation(
         operationId: operationId,
         type: type,
         payload: payload,
         createdAt: createdAt,
         retryCount: retryCount ?? this.retryCount,
-        lastError: lastError ?? this.lastError,
+        lastError: clearLastError ? null : (lastError ?? this.lastError),
+        isPermanentFailure: isPermanentFailure ?? this.isPermanentFailure,
       );
 }
 

@@ -8,11 +8,13 @@ import 'api_client.dart';
 class SyncRunResult {
   final int syncedCount;
   final int failedCount;
+  final int permanentFailedCount;
   final int remainingCount;
 
   const SyncRunResult({
     required this.syncedCount,
     required this.failedCount,
+    this.permanentFailedCount = 0,
     required this.remainingCount,
   });
 }
@@ -27,8 +29,16 @@ class OfflineQueueService extends ChangeNotifier {
   OfflineQueueService({required this.apiClient});
 
   List<OfflineOperation> get pendingOperations => List.unmodifiable(_queue);
+  List<OfflineOperation> get permanentFailures =>
+      List.unmodifiable(_queue.where((o) => o.isPermanentFailure));
+  List<OfflineOperation> get actionableOperations =>
+      List.unmodifiable(_queue.where((o) => !o.isPermanentFailure));
+
   int get pendingCount => _queue.length;
+  int get actionableCount => _queue.where((o) => !o.isPermanentFailure).length;
+  int get permanentFailureCount => _queue.where((o) => o.isPermanentFailure).length;
   bool get hasPendingOperations => _queue.isNotEmpty;
+  bool get hasActionableOperations => _queue.any((o) => !o.isPermanentFailure);
   bool get isSyncing => _isSyncing;
 
   static String generateOperationId(String prefix) {
@@ -36,6 +46,21 @@ class OfflineQueueService extends ChangeNotifier {
     final bytes = List<int>.generate(8, (_) => rand.nextInt(256));
     final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     return '${prefix}_${DateTime.now().millisecondsSinceEpoch}_$hex';
+  }
+
+  static bool _isTransientApiError(ApiException e) {
+    final code = e.statusCode;
+    return e.isNetworkError ||
+        e.isTimeout ||
+        code == null ||
+        code >= 500 ||
+        code == 408 ||
+        code == 429;
+  }
+
+  static bool _isPermanentLogicalError(ApiException e) {
+    final code = e.statusCode;
+    return code == 400 || code == 403 || code == 404 || code == 422;
   }
 
   Future<void> init() async {
@@ -135,12 +160,24 @@ class OfflineQueueService extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> retryPermanentOperation(String operationId) async {
+    final idx = _queue.indexWhere((op) => op.operationId == operationId);
+    if (idx == -1) return;
+    _queue[idx] = _queue[idx].copyWith(
+      isPermanentFailure: false,
+      clearLastError: true,
+    );
+    await _persist();
+    notifyListeners();
+  }
+
   List<DriverOrder> overlayOnOrders(List<DriverOrder> orders) {
     if (_queue.isEmpty) return orders;
 
     return orders.map((order) {
       DriverOrder current = order;
       for (final op in _queue) {
+        if (op.isPermanentFailure) continue;
         if (op.type == 'update_delivery' && parseInt(op.payload['order_id']) == order.id) {
           final rawStatus = (op.payload['delivery_status'] ?? '').toString();
           final mappedStatus = rawStatus == 'تم التوصيل'
@@ -173,7 +210,7 @@ class OfflineQueueService extends ChangeNotifier {
   List<ReturnRequest> overlayOnReturns(List<ReturnRequest> returns) {
     if (_queue.isEmpty) return returns;
     final returnIds = _queue
-        .where((op) => op.type == 'confirm_return')
+        .where((op) => !op.isPermanentFailure && op.type == 'confirm_return')
         .map((op) => parseInt(op.payload['return_id']))
         .toSet();
     if (returnIds.isEmpty) return returns;
@@ -186,9 +223,14 @@ class OfflineQueueService extends ChangeNotifier {
     }).toList();
   }
 
-  Future<SyncRunResult> syncAllFifo() async {
-    if (_isSyncing || _queue.isEmpty) {
-      return SyncRunResult(syncedCount: 0, failedCount: 0, remainingCount: _queue.length);
+  Future<SyncRunResult> syncAllFifo({bool bypassCircuit = false}) async {
+    if (_isSyncing || !hasActionableOperations) {
+      return SyncRunResult(
+        syncedCount: 0,
+        failedCount: 0,
+        permanentFailedCount: permanentFailureCount,
+        remainingCount: _queue.length,
+      );
     }
 
     _isSyncing = true;
@@ -196,10 +238,17 @@ class OfflineQueueService extends ChangeNotifier {
 
     int synced = 0;
     int failed = 0;
+    int permFailed = 0;
 
     try {
-      while (_queue.isNotEmpty) {
-        final op = _queue.first;
+      int index = 0;
+      while (index < _queue.length) {
+        final op = _queue[index];
+        if (op.isPermanentFailure) {
+          index++;
+          continue;
+        }
+
         final endpoint = op.type == 'confirm_return'
             ? '/driver/confirm-return'
             : op.type == 'add_note'
@@ -211,20 +260,50 @@ class OfflineQueueService extends ChangeNotifier {
             endpoint,
             op.payload,
             operationId: op.operationId,
+            bypassCircuit: bypassCircuit,
           );
-          _queue.removeAt(0);
+          _queue.removeAt(index);
           synced++;
           await _persist();
           notifyListeners();
         } on ApiException catch (e) {
           if (e.statusCode == 409) {
-            _queue.removeAt(0);
+            // Already committed on server
+            _queue.removeAt(index);
             synced++;
             await _persist();
             notifyListeners();
             continue;
           }
-          _queue[0] = op.copyWith(
+
+          if (_isTransientApiError(e)) {
+            // Network/server outage -> keep in queue and stop batch until connection recovers
+            _queue[index] = op.copyWith(
+              retryCount: op.retryCount + 1,
+              lastError: e.message,
+            );
+            failed++;
+            await _persist();
+            notifyListeners();
+            break;
+          }
+
+          if (_isPermanentLogicalError(e)) {
+            // Permanent logical rejection (400/403/404/422) -> mark and skip to prevent head-of-line blocking
+            _queue[index] = op.copyWith(
+              retryCount: op.retryCount + 1,
+              lastError: e.message,
+              isPermanentFailure: true,
+            );
+            permFailed++;
+            index++;
+            await _persist();
+            notifyListeners();
+            continue;
+          }
+
+          // Any other unexpected 4xx (e.g., 401 unauthorized): stop batch safely
+          _queue[index] = op.copyWith(
             retryCount: op.retryCount + 1,
             lastError: e.message,
           );
@@ -233,7 +312,7 @@ class OfflineQueueService extends ChangeNotifier {
           notifyListeners();
           break;
         } catch (e) {
-          _queue[0] = op.copyWith(
+          _queue[index] = op.copyWith(
             retryCount: op.retryCount + 1,
             lastError: e.toString(),
           );
@@ -251,6 +330,7 @@ class OfflineQueueService extends ChangeNotifier {
     return SyncRunResult(
       syncedCount: synced,
       failedCount: failed,
+      permanentFailedCount: permFailed,
       remainingCount: _queue.length,
     );
   }

@@ -367,6 +367,65 @@ class OrdersScreen extends StatelessWidget {
             ),
           ),
 
+          if (controller.queue.permanentFailures.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+              sliver: SliverToBoxAdapter(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDC2626).withAlpha(20),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFDC2626).withAlpha(110)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '⚠️ يوجد ${controller.queue.permanentFailures.length} عملية مرفوضة من السيرفر (لم توقف بقية المزامنة)',
+                        style: const TextStyle(
+                          color: Color(0xFFDC2626),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      ...controller.queue.permanentFailures.map((op) {
+                        final targetId = op.payload['order_id'] ?? op.payload['return_id'] ?? '';
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'طلب #$targetId: ${op.lastError ?? 'مرفوض من السيرفر'}',
+                                  style: const TextStyle(fontSize: 11.5),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'إعادة المحاولة',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => controller.retryPermanentFailedOperation(op.operationId),
+                                icon: const Icon(Icons.refresh_rounded, size: 18, color: Color(0xFF2563EB)),
+                              ),
+                              IconButton(
+                                tooltip: 'حذف العملية',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => controller.discardFailedOperation(op.operationId),
+                                icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFDC2626)),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
           if (controller.storePendingAlerts.isNotEmpty)
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),

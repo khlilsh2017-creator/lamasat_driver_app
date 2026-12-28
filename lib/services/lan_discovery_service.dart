@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 
@@ -16,6 +17,12 @@ class LanDiscoveryResult {
 
 class LanDiscoveryService {
   static const int defaultPort = 3000;
+  static final http.Client _http = http.Client();
+
+  static bool urlMatchesSubnet(String url, String subnet) {
+    final host = Uri.tryParse(url.trim())?.host ?? '';
+    return host.isNotEmpty && host.startsWith('$subnet.');
+  }
 
   static Future<String?> getCurrentLocalIp() async {
     try {
@@ -41,7 +48,6 @@ class LanDiscoveryService {
           }
         }
       }
-
     } catch (_) {}
     return null;
   }
@@ -60,16 +66,34 @@ class LanDiscoveryService {
         RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(ip);
   }
 
-  static Future<int?> probeHealthz(String baseUrl, {Duration timeout = const Duration(seconds: 2)}) async {
+  static Future<int?> probeHealthz(
+    String baseUrl, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
     final clean = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     final uri = Uri.tryParse('$clean/healthz');
     if (uri == null) return null;
     final sw = Stopwatch()..start();
     try {
-      final res = await http.get(uri).timeout(timeout);
+      final res = await _http
+          .get(
+            uri,
+            headers: const {
+              'Accept': 'application/json',
+              'Connection': 'keep-alive',
+              'Accept-Encoding': 'gzip',
+            },
+          )
+          .timeout(timeout);
       sw.stop();
       if (res.statusCode == 200) {
-        return sw.elapsedMilliseconds;
+        final bodyStr = utf8.decode(res.bodyBytes).trim();
+        if (bodyStr.isEmpty) return null;
+        final decoded = jsonDecode(bodyStr);
+        if (decoded is Map &&
+            decoded['status']?.toString().trim().toLowerCase() == 'ok') {
+          return sw.elapsedMilliseconds;
+        }
       }
     } catch (_) {}
     return null;
@@ -83,9 +107,12 @@ class LanDiscoveryService {
     final subnet = await getCurrentSubnet();
     if (subnet == null) return null;
 
-    // 1. Check preferred URL first if it's on this subnet
-    if (preferredUrl != null && preferredUrl.contains(subnet)) {
-      final ms = await probeHealthz(preferredUrl, timeout: const Duration(milliseconds: 1400));
+    // 1. Check preferred URL first if its host actually belongs to this exact subnet
+    if (preferredUrl != null && urlMatchesSubnet(preferredUrl, subnet)) {
+      final ms = await probeHealthz(
+        preferredUrl,
+        timeout: const Duration(milliseconds: 1400),
+      );
       if (ms != null) {
         return LanDiscoveryResult(
           url: preferredUrl.replaceAll(RegExp(r'/+$'), ''),
@@ -95,7 +122,7 @@ class LanDiscoveryService {
       }
     }
 
-    // 2. Prioritize common static IPs (e.g. .100-.120, .2-.20, .200-.210) then scan the rest
+    // 2. Prioritize common static IPs (e.g. .100-.120, .2-.30) then scan the rest
     final orderedHosts = <int>[];
     final seen = <int>{};
     void addRange(int start, int end) {
@@ -122,7 +149,6 @@ class LanDiscoveryService {
 
       final futures = batch.map((host) async {
         final candidate = 'http://$subnet.$host:$port';
-        // Fast TCP socket check first (350ms), then /healthz verify
         try {
           final socket = await Socket.connect(
             '$subnet.$host',
@@ -130,7 +156,10 @@ class LanDiscoveryService {
             timeout: const Duration(milliseconds: 280),
           );
           socket.destroy();
-          final ms = await probeHealthz(candidate, timeout: const Duration(milliseconds: 1500));
+          final ms = await probeHealthz(
+            candidate,
+            timeout: const Duration(milliseconds: 1500),
+          );
           if (ms != null) {
             return LanDiscoveryResult(url: candidate, subnet: subnet, latencyMs: ms);
           }

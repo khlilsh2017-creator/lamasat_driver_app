@@ -1,10 +1,16 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/display_settings.dart';
 import '../models/driver_models.dart';
 
 class OfflineCacheService {
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+  static const String _secureKeyToken = 'driver_auth_token_secure_v1';
+  static const String _keyKnownStoreAlertIds = 'driver_known_store_alert_ids_v1';
   static const String _keySession = 'driver_session_v1';
   static const String _keyOrders = 'driver_orders_cache_v1';
   static const String _keyAccount = 'driver_account_cache_v1';
@@ -25,7 +31,31 @@ class OfflineCacheService {
     final raw = prefs.getString(_keySession);
     if (raw == null || raw.isEmpty) return null;
     try {
-      return UserSession.fromJson(Map<String, dynamic>.from(jsonDecode(raw)));
+      final map = Map<String, dynamic>.from(jsonDecode(raw));
+      String? secureToken;
+      try {
+        secureToken = await _secureStorage.read(key: _secureKeyToken);
+      } catch (_) {}
+
+      final legacyToken = (map['token'] ?? '').toString().trim();
+
+      // Seamless one-time migration from SharedPreferences to FlutterSecureStorage
+      if ((secureToken == null || secureToken.isEmpty) && legacyToken.isNotEmpty) {
+        secureToken = legacyToken;
+        try {
+          await _secureStorage.write(key: _secureKeyToken, value: legacyToken);
+          final stripped = Map<String, dynamic>.from(map)..remove('token');
+          await prefs.setString(_keySession, jsonEncode(stripped));
+        } catch (_) {}
+      }
+
+      final effectiveToken = (secureToken != null && secureToken.isNotEmpty)
+          ? secureToken
+          : legacyToken;
+      if (effectiveToken.isEmpty) return null;
+
+      map['token'] = effectiveToken;
+      return UserSession.fromJson(map);
     } catch (_) {
       return null;
     }
@@ -33,15 +63,43 @@ class OfflineCacheService {
 
   Future<void> saveSession(UserSession session) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keySession, jsonEncode(session.toJson()));
+    final metaOnly = Map<String, dynamic>.from(session.toJson());
+    try {
+      await _secureStorage.write(key: _secureKeyToken, value: session.token);
+      metaOnly.remove('token');
+    } catch (_) {
+      // Fallback: keep token in SharedPreferences only if keystore hardware fails
+    }
+    await prefs.setString(_keySession, jsonEncode(metaOnly));
   }
 
   Future<void> clearSession() async {
     final prefs = await SharedPreferences.getInstance();
+    try {
+      await _secureStorage.delete(key: _secureKeyToken);
+    } catch (_) {}
     await prefs.remove(_keySession);
     await prefs.remove(_keyOrders);
     await prefs.remove(_keyAccount);
     await prefs.remove(_keyReturns);
+    await prefs.remove(_keyKnownStoreAlertIds);
+  }
+
+  Future<Set<int>> loadKnownStoreAlertIds() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_keyKnownStoreAlertIds);
+    if (raw == null || raw.isEmpty) return <int>{};
+    try {
+      final list = jsonDecode(raw) as List;
+      return list.map((e) => parseInt(e)).where((id) => id > 0).toSet();
+    } catch (_) {
+      return <int>{};
+    }
+  }
+
+  Future<void> saveKnownStoreAlertIds(Set<int> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyKnownStoreAlertIds, jsonEncode(ids.toList()));
   }
 
   Future<List<DriverOrder>> loadOrders() async {

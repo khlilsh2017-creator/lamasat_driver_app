@@ -33,6 +33,11 @@ class ApiClient extends ChangeNotifier {
   static const String _keyTunnelUrl = 'conn_tunnel_url_v1';
   static const String _keySubnetMap = 'conn_subnet_lan_map_v1';
 
+  static const Duration _circuitDuration = Duration(seconds: 18);
+  static const Duration _lanRecoveryInterval = Duration(seconds: 60);
+
+  final http.Client _http = http.Client();
+
   ConnectionMode _mode = ConnectionMode.auto;
   ActiveRoute _activeRoute = ActiveRoute.offline;
   String _lanUrl = defaultLanUrl;
@@ -46,6 +51,8 @@ class ApiClient extends ChangeNotifier {
   bool _isProbing = false;
   bool _isAutoScanningLan = false;
   final Map<String, DateTime> _lastAutoScanBySubnet = {};
+  DateTime? _circuitOpenUntil;
+  DateTime? _lastLanRecoveryAttempt;
 
   ConnectionMode get mode => _mode;
   ActiveRoute get activeRoute => _activeRoute;
@@ -55,6 +62,14 @@ class ApiClient extends ChangeNotifier {
   String? get phoneLocalIp => _phoneLocalIp;
   bool get isProbing => _isProbing;
   bool get isAutoScanningLan => _isAutoScanningLan;
+
+  bool get isCircuitOpen =>
+      _circuitOpenUntil != null && DateTime.now().isBefore(_circuitOpenUntil!);
+
+  static bool isServerDownStatus(int? code) {
+    if (code == null) return false;
+    return code == 502 || code == 503 || code == 504 || (code >= 520 && code <= 530);
+  }
 
   String get activeBaseUrl {
     switch (_activeRoute) {
@@ -95,7 +110,9 @@ class ApiClient extends ChangeNotifier {
     var s = raw.trim();
     if (s.isEmpty) return '';
     if (!s.startsWith('http://') && !s.startsWith('https://')) {
-      final isLocalIp = RegExp(r'^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.|127\.0\.0\.1|localhost)').hasMatch(s);
+      final isLocalIp = RegExp(
+        r'^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.|127\.0\.0\.1|localhost)',
+      ).hasMatch(s);
       s = isLocalIp ? 'http://$s' : 'https://$s';
     }
     return s.replaceAll(RegExp(r'/+$'), '');
@@ -123,12 +140,13 @@ class ApiClient extends ChangeNotifier {
       try {
         final decoded = jsonDecode(mapRaw);
         if (decoded is Map) {
-          _subnetLanMap = decoded.map((k, v) => MapEntry(k.toString(), normalizeUrl(v.toString())));
+          _subnetLanMap =
+              decoded.map((k, v) => MapEntry(k.toString(), normalizeUrl(v.toString())));
         }
       } catch (_) {}
     }
 
-    _currentSubnet = await LanDiscoveryService.getCurrentSubnet();
+    await _refreshPhoneNetworkInfo();
     notifyListeners();
     await checkConnection();
   }
@@ -148,8 +166,9 @@ class ApiClient extends ChangeNotifier {
       _lanUrl = normalizeUrl(lanUrl);
       await prefs.setString(_keyLanUrl, _lanUrl);
       if (saveToCurrentSubnet) {
-        _currentSubnet = await LanDiscoveryService.getCurrentSubnet();
-        if (_currentSubnet != null && _lanUrl.contains(_currentSubnet!)) {
+        await _refreshPhoneNetworkInfo();
+        if (_currentSubnet != null &&
+            LanDiscoveryService.urlMatchesSubnet(_lanUrl, _currentSubnet!)) {
           _subnetLanMap[_currentSubnet!] = _lanUrl;
           await prefs.setString(_keySubnetMap, jsonEncode(_subnetLanMap));
         }
@@ -159,12 +178,11 @@ class ApiClient extends ChangeNotifier {
       _tunnelUrl = normalizeUrl(tunnelUrl);
       await prefs.setString(_keyTunnelUrl, _tunnelUrl);
     }
+    _resetCircuit();
     notifyListeners();
     await checkConnection();
   }
 
-  /// Called from LoginScreen when user enters a custom server URL;
-  /// preserves ConnectionMode.auto while routing local vs. tunnel URL cleanly.
   Future<void> applyLoginServerUrl(String enteredUrl) async {
     final normalized = normalizeUrl(enteredUrl);
     if (normalized.isEmpty) return;
@@ -189,6 +207,7 @@ class ApiClient extends ChangeNotifier {
       _subnetLanMap[found.subnet] = found.url;
       await prefs.setString(_keyLanUrl, _lanUrl);
       await prefs.setString(_keySubnetMap, jsonEncode(_subnetLanMap));
+      _resetCircuit();
       if (_mode != ConnectionMode.tunnel) {
         _activeRoute = ActiveRoute.lan;
         _lastCheckedAt = DateTime.now();
@@ -244,9 +263,42 @@ class ApiClient extends ChangeNotifier {
     }
   }
 
+  /// Silent LAN Auto-Recovery:
+  /// When currently on Tunnel in Auto mode and phone is on Wi-Fi, probe saved LAN every 60s (900ms timeout).
+  Future<bool> trySilentLanRecovery() async {
+    if (_mode != ConnectionMode.auto || _activeRoute != ActiveRoute.tunnel) return false;
+    if (_isProbing || _isAutoScanningLan) return false;
+    final now = DateTime.now();
+    if (_lastLanRecoveryAttempt != null &&
+        now.difference(_lastLanRecoveryAttempt!) < _lanRecoveryInterval) {
+      return false;
+    }
+    _lastLanRecoveryAttempt = now;
+
+    await _refreshPhoneNetworkInfo();
+    final subnet = _currentSubnet;
+    if (subnet == null) return false;
+    if (!LanDiscoveryService.urlMatchesSubnet(_effectiveLanUrl, subnet)) return false;
+
+    final ms = await LanDiscoveryService.probeHealthz(
+      _effectiveLanUrl,
+      timeout: const Duration(milliseconds: 900),
+    );
+    if (ms != null) {
+      _resetCircuit();
+      _activeRoute = ActiveRoute.lan;
+      _lastCheckedAt = DateTime.now();
+      _lastLatencyMs = ms;
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
   Future<ActiveRoute> checkConnection({bool forceAutoLanScan = false}) async {
     if (_isProbing) return _activeRoute;
     _isProbing = true;
+    _resetCircuit();
     notifyListeners();
 
     try {
@@ -266,6 +318,7 @@ class ApiClient extends ChangeNotifier {
         _lastCheckedAt = DateTime.now();
         _lastLatencyMs = ms;
         _activeRoute = ms != null ? ActiveRoute.lan : ActiveRoute.offline;
+        if (ms == null) _openCircuit();
         return _activeRoute;
       }
 
@@ -277,12 +330,14 @@ class ApiClient extends ChangeNotifier {
         _lastCheckedAt = DateTime.now();
         _lastLatencyMs = ms;
         _activeRoute = ms != null ? ActiveRoute.tunnel : ActiveRoute.offline;
+        if (ms == null) _openCircuit();
         return _activeRoute;
       }
 
       // Smart Auto mode:
-      // 1) If phone is on Wi-Fi, check known LAN IP on this subnet first (fast 1.5s timeout)
-      if (_currentSubnet != null && _effectiveLanUrl.contains(_currentSubnet!)) {
+      // 1) If phone is on Wi-Fi, check known LAN IP on this exact subnet first (1.5s timeout)
+      if (_currentSubnet != null &&
+          LanDiscoveryService.urlMatchesSubnet(_effectiveLanUrl, _currentSubnet!)) {
         final lanMs = await LanDiscoveryService.probeHealthz(
           _effectiveLanUrl,
           timeout: const Duration(milliseconds: 1500),
@@ -295,9 +350,9 @@ class ApiClient extends ChangeNotifier {
         }
       }
 
-      // 2) If phone is on Wi-Fi & saved LAN IP didn't answer, auto-scan phone's Wi-Fi subnet
-      //    in parallel with probing Cloudflare Tunnel for instant failover
-      if (_currentSubnet != null && _shouldAutoScanSubnet(_currentSubnet!, force: forceAutoLanScan)) {
+      // 2) Auto-scan phone's Wi-Fi subnet in parallel with Cloudflare Tunnel probe
+      if (_currentSubnet != null &&
+          _shouldAutoScanSubnet(_currentSubnet!, force: forceAutoLanScan)) {
         final tunnelFuture = LanDiscoveryService.probeHealthz(
           _tunnelUrl,
           timeout: const Duration(seconds: 6),
@@ -313,10 +368,11 @@ class ApiClient extends ChangeNotifier {
         _lastCheckedAt = DateTime.now();
         _lastLatencyMs = tunnelMs;
         _activeRoute = tunnelMs != null ? ActiveRoute.tunnel : ActiveRoute.offline;
+        if (tunnelMs == null) _openCircuit();
         return _activeRoute;
       }
 
-      // 3) Mobile data (no Wi-Fi subnet) or recently scanned non-shop Wi-Fi -> Cloud Tunnel directly
+      // 3) Mobile data or recently scanned non-shop Wi-Fi -> Cloud Tunnel directly
       final tunnelMs = await LanDiscoveryService.probeHealthz(
         _tunnelUrl,
         timeout: const Duration(seconds: 6),
@@ -324,6 +380,7 @@ class ApiClient extends ChangeNotifier {
       _lastCheckedAt = DateTime.now();
       _lastLatencyMs = tunnelMs;
       _activeRoute = tunnelMs != null ? ActiveRoute.tunnel : ActiveRoute.offline;
+      if (tunnelMs == null) _openCircuit();
       return _activeRoute;
     } finally {
       _isProbing = false;
@@ -334,6 +391,8 @@ class ApiClient extends ChangeNotifier {
   Map<String, String> _buildHeaders({String? operationId, bool jsonBody = false}) {
     final headers = <String, String>{
       'Accept': 'application/json',
+      'Connection': 'keep-alive',
+      'Accept-Encoding': 'gzip',
     };
     if (jsonBody) {
       headers['Content-Type'] = 'application/json; charset=utf-8';
@@ -354,7 +413,18 @@ class ApiClient extends ChangeNotifier {
     return _effectiveLanUrl;
   }
 
-  Future<dynamic> get(String path, {Map<String, String>? queryParams}) async {
+  Future<dynamic> get(
+    String path, {
+    Map<String, String>? queryParams,
+    bool bypassCircuit = false,
+  }) async {
+    if (!bypassCircuit && isCircuitOpen) {
+      throw const ApiException(
+        'السيرفر غير متاح حالياً — جاري الانتظار قبل إعادة المحاولة',
+        isNetworkError: true,
+      );
+    }
+
     final primaryBase = _pickPrimaryBase();
     final isPrimaryLan = primaryBase == _effectiveLanUrl;
     final timeout = isPrimaryLan && _mode == ConnectionMode.auto
@@ -365,23 +435,35 @@ class ApiClient extends ChangeNotifier {
       final data = await _executeGet(primaryBase, path, queryParams, timeout);
       _markRouteSuccess(isPrimaryLan ? ActiveRoute.lan : ActiveRoute.tunnel);
       return data;
+    } on ApiException catch (e) {
+      if (isServerDownStatus(e.statusCode)) {
+        if (_mode == ConnectionMode.auto && isPrimaryLan) {
+          return await _fallbackGetToTunnel(path, queryParams);
+        }
+        _markOffline();
+        _openCircuit();
+      }
+      rethrow;
     } on SocketException catch (_) {
       if (_mode == ConnectionMode.auto && isPrimaryLan) {
         return await _fallbackGetToTunnel(path, queryParams);
       }
       _markOffline();
+      _openCircuit();
       throw const ApiException('تعذر الاتصال بالسيرفر', isNetworkError: true);
     } on TimeoutException catch (_) {
       if (_mode == ConnectionMode.auto && isPrimaryLan) {
         return await _fallbackGetToTunnel(path, queryParams);
       }
       _markOffline();
+      _openCircuit();
       throw const ApiException('انتهت مهلة الاتصال بالسيرفر', isNetworkError: true, isTimeout: true);
     } on http.ClientException catch (_) {
       if (_mode == ConnectionMode.auto && isPrimaryLan) {
         return await _fallbackGetToTunnel(path, queryParams);
       }
       _markOffline();
+      _openCircuit();
       throw const ApiException('انقطع الاتصال بالشبكة', isNetworkError: true);
     }
   }
@@ -391,14 +473,23 @@ class ApiClient extends ChangeNotifier {
       final data = await _executeGet(_tunnelUrl, path, queryParams, const Duration(seconds: 15));
       _markRouteSuccess(ActiveRoute.tunnel);
       return data;
+    } on ApiException catch (e) {
+      if (isServerDownStatus(e.statusCode)) {
+        _markOffline();
+        _openCircuit();
+      }
+      rethrow;
     } on SocketException {
       _markOffline();
+      _openCircuit();
       throw const ApiException('لا يوجد اتصال بالإنترنت أو بالسيرفر المحلي', isNetworkError: true);
     } on TimeoutException {
       _markOffline();
+      _openCircuit();
       throw const ApiException('انتهت مهلة الاتصال بالسيرفر السحابي', isNetworkError: true, isTimeout: true);
     } on http.ClientException {
       _markOffline();
+      _openCircuit();
       throw const ApiException('تعذر الاتصال بالسيرفر السحابي', isNetworkError: true);
     }
   }
@@ -414,18 +505,26 @@ class ApiClient extends ChangeNotifier {
     if (queryParams != null && queryParams.isNotEmpty) {
       uri = uri.replace(queryParameters: {...uri.queryParameters, ...queryParams});
     }
-    final res = await http.get(uri, headers: _buildHeaders()).timeout(timeout);
+    final res = await _http.get(uri, headers: _buildHeaders()).timeout(timeout);
     return _handleResponse(res);
   }
 
   /// Write-safe POST:
-  /// Only auto-fails over from LAN -> Tunnel on SocketException (unreachable before sending data).
+  /// Only auto-fails over from LAN -> Tunnel on SocketException or server-down (502/503/504/520..530).
   /// NEVER auto-fails over on TimeoutException to prevent duplicate commits!
   Future<dynamic> post(
     String path,
     Map<String, dynamic> body, {
     String? operationId,
+    bool bypassCircuit = false,
   }) async {
+    if (!bypassCircuit && isCircuitOpen) {
+      throw const ApiException(
+        'السيرفر غير متاح حالياً — تم حفظ العملية في طابور الأوفلاين',
+        isNetworkError: true,
+      );
+    }
+
     final primaryBase = _pickPrimaryBase();
     final isPrimaryLan = primaryBase == _effectiveLanUrl;
 
@@ -439,26 +538,21 @@ class ApiClient extends ChangeNotifier {
       );
       _markRouteSuccess(isPrimaryLan ? ActiveRoute.lan : ActiveRoute.tunnel);
       return data;
+    } on ApiException catch (e) {
+      if (isServerDownStatus(e.statusCode)) {
+        if (_mode == ConnectionMode.auto && isPrimaryLan) {
+          return await _fallbackPostToTunnel(path, body, operationId: operationId);
+        }
+        _markOffline();
+        _openCircuit();
+      }
+      rethrow;
     } on SocketException {
       if (_mode == ConnectionMode.auto && isPrimaryLan) {
-        try {
-          final data = await _executePost(
-            _tunnelUrl,
-            path,
-            body,
-            operationId: operationId,
-            timeout: const Duration(seconds: 20),
-          );
-          _markRouteSuccess(ActiveRoute.tunnel);
-          return data;
-        } on SocketException {
-          _markOffline();
-          throw const ApiException('لا يوجد اتصال بالإنترنت أو بالسيرفر المحلي', isNetworkError: true);
-        } on TimeoutException {
-          throw const ApiException('انتهت مهلة إرسال العملية للسحابي', isNetworkError: true, isTimeout: true);
-        }
+        return await _fallbackPostToTunnel(path, body, operationId: operationId);
       }
       _markOffline();
+      _openCircuit();
       throw const ApiException('تعذر الوصول إلى السيرفر', isNetworkError: true);
     } on TimeoutException {
       // Do NOT auto-failover on TimeoutException to prevent duplicate commits
@@ -469,7 +563,42 @@ class ApiClient extends ChangeNotifier {
       );
     } on http.ClientException {
       _markOffline();
+      _openCircuit();
       throw const ApiException('انقطع الاتصال أثناء إرسال البيانات', isNetworkError: true);
+    }
+  }
+
+  Future<dynamic> _fallbackPostToTunnel(
+    String path,
+    Map<String, dynamic> body, {
+    String? operationId,
+  }) async {
+    try {
+      final data = await _executePost(
+        _tunnelUrl,
+        path,
+        body,
+        operationId: operationId,
+        timeout: const Duration(seconds: 20),
+      );
+      _markRouteSuccess(ActiveRoute.tunnel);
+      return data;
+    } on ApiException catch (e) {
+      if (isServerDownStatus(e.statusCode)) {
+        _markOffline();
+        _openCircuit();
+      }
+      rethrow;
+    } on SocketException {
+      _markOffline();
+      _openCircuit();
+      throw const ApiException('لا يوجد اتصال بالإنترنت أو بالسيرفر المحلي', isNetworkError: true);
+    } on TimeoutException {
+      throw const ApiException('انتهت مهلة إرسال العملية للسحابي', isNetworkError: true, isTimeout: true);
+    } on http.ClientException {
+      _markOffline();
+      _openCircuit();
+      throw const ApiException('انقطع الاتصال أثناء إرسال العملية للسحابي', isNetworkError: true);
     }
   }
 
@@ -482,7 +611,7 @@ class ApiClient extends ChangeNotifier {
   }) async {
     final normalizedPath = path.startsWith('/') ? path : '/$path';
     final uri = Uri.parse('$baseUrl$normalizedPath');
-    final res = await http
+    final res = await _http
         .post(
           uri,
           headers: _buildHeaders(operationId: operationId, jsonBody: true),
@@ -511,10 +640,28 @@ class ApiClient extends ChangeNotifier {
     if (decoded is Map) {
       msg = (decoded['error'] ?? decoded['message'] ?? msg).toString();
     }
+
+    if (isServerDownStatus(res.statusCode)) {
+      throw ApiException(
+        'سيرفر المحل غير متصل حالياً (${res.statusCode})',
+        statusCode: res.statusCode,
+        isNetworkError: true,
+      );
+    }
+
     throw ApiException(msg, statusCode: res.statusCode);
   }
 
+  void _openCircuit() {
+    _circuitOpenUntil = DateTime.now().add(_circuitDuration);
+  }
+
+  void _resetCircuit() {
+    _circuitOpenUntil = null;
+  }
+
   void _markRouteSuccess(ActiveRoute route) {
+    _resetCircuit();
     if (_activeRoute != route) {
       _activeRoute = route;
       _lastCheckedAt = DateTime.now();
@@ -533,10 +680,18 @@ class ApiClient extends ChangeNotifier {
   String resolveMediaUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) return '';
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) {
+    if (trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('data:')) {
       return trimmed;
     }
     final normalized = trimmed.startsWith('/') ? trimmed : '/$trimmed';
     return '$activeBaseUrl$normalized';
+  }
+
+  @override
+  void dispose() {
+    _http.close();
+    super.dispose();
   }
 }

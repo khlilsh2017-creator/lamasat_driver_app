@@ -69,8 +69,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.controller.isLoggedIn) {
-      widget.controller.refreshOrders(silent: true);
+    if (!widget.controller.isLoggedIn) return;
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      widget.controller.onAppPaused();
+    } else if (state == AppLifecycleState.resumed) {
+      widget.controller.onAppResumed();
     }
   }
 
