@@ -4,6 +4,7 @@ import '../services/driver_controller.dart';
 import '../utils/delivery_time_utils.dart';
 import '../utils/financial_utils.dart';
 import '../widgets/delivery_time_badge.dart';
+import '../widgets/item_variant_badge.dart';
 import '../utils/text_link_utils.dart';
 import '../widgets/order_images_strip.dart';
 import 'add_note_sheet.dart';
@@ -340,6 +341,70 @@ class _SwipeCardsScreenState extends State<SwipeCardsScreen> {
                                           ),
                                       ],
                                     ),
+                                    if (order.items.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: theme.colorScheme.surfaceContainerHighest.withAlpha(110),
+                                          borderRadius: BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: theme.colorScheme.outlineVariant.withAlpha(140),
+                                          ),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            ...order.items.take(3).map(
+                                              (item) => Padding(
+                                                padding: const EdgeInsets.only(bottom: 5),
+                                                child: Row(
+                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      '×${FinancialUtils.formatQuantity(item.quantity)} ',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight: FontWeight.bold,
+                                                        color: theme.colorScheme.primary,
+                                                      ),
+                                                    ),
+                                                    Expanded(
+                                                      child: Wrap(
+                                                        spacing: 6,
+                                                        runSpacing: 4,
+                                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                                        children: [
+                                                          Text(
+                                                            item.productName,
+                                                            style: const TextStyle(
+                                                              fontSize: 12.5,
+                                                              fontWeight: FontWeight.w600,
+                                                            ),
+                                                          ),
+                                                          if (item.hasVariantLabel || item.isFullSet)
+                                                            ItemVariantBadge(item: item, compact: true),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                            if (order.items.length > 3)
+                                              Text(
+                                                '+ ${order.items.length - 3} أصناف أخرى — اضغط لعرض الكل',
+                                                style: const TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFFEA580C),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                     const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 8,

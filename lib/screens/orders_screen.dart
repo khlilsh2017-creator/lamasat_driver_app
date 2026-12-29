@@ -6,6 +6,7 @@ import '../services/driver_controller.dart';
 import '../utils/delivery_time_utils.dart';
 import '../utils/financial_utils.dart';
 import '../widgets/delivery_time_badge.dart';
+import '../widgets/item_variant_badge.dart';
 import '../utils/text_link_utils.dart';
 import 'add_note_sheet.dart';
 import 'delivery_update_sheet.dart';
@@ -661,15 +662,23 @@ class _RichOrderCard extends StatelessWidget {
                           ),
                         ),
                       Expanded(
-                        child: Text(
-                          item.variantLabel != null && item.variantLabel!.isNotEmpty
-                              ? '${item.productName} (${item.variantLabel})'
-                              : item.productName,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            decoration: checked ? TextDecoration.lineThrough : null,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              item.productName,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                decoration: checked ? TextDecoration.lineThrough : null,
+                              ),
+                            ),
+                            if (item.hasVariantLabel || item.isFullSet) ...[
+                              const SizedBox(height: 3),
+                              ItemVariantBadge(item: item, compact: true),
+                            ],
+                          ],
                         ),
                       ),
                     ],
@@ -752,10 +761,10 @@ class _RichOrderCard extends StatelessWidget {
                           decoration: checked ? TextDecoration.lineThrough : null,
                         ),
                       ),
-                      if (item.variantLabel != null && item.variantLabel!.isNotEmpty)
-                        Text(
-                          item.variantLabel!,
-                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.primary),
+                      if (item.hasVariantLabel || item.isFullSet)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: ItemVariantBadge(item: item, compact: true),
                         ),
                       if (item.note != null && item.note!.isNotEmpty)
                         Text(

@@ -34,7 +34,7 @@ class _SearchScreenState extends State<SearchScreen> {
             if (o.customerName.toLowerCase().contains(q)) return true;
             if (o.customerPhone.toLowerCase().contains(q)) return true;
             if (o.customerAddress.toLowerCase().contains(q)) return true;
-            if (o.items.any((i) => i.productName.toLowerCase().contains(q))) return true;
+            if (o.items.any((i) => i.productName.toLowerCase().contains(q) || i.variantBadgeText.toLowerCase().contains(q))) return true;
             return false;
           }).toList();
 

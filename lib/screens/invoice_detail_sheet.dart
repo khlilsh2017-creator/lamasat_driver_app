@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/display_settings.dart';
 import '../models/driver_models.dart';
 import '../services/driver_controller.dart';
 import '../utils/delivery_time_utils.dart';
 import '../utils/financial_utils.dart';
 import '../widgets/delivery_time_badge.dart';
+import '../widgets/item_variant_badge.dart';
 import '../utils/text_link_utils.dart';
 import '../widgets/order_images_strip.dart';
 import 'add_note_sheet.dart';
@@ -61,6 +63,33 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
     }
   }
 
+
+  String _buildShareableInvoiceText(DriverOrder order) {
+    final due = FinancialUtils.getOrderDueAmount(order);
+    final lines = <String>[
+      'فاتورة #${order.id} — ${order.customerName}',
+      if (order.customerPhone.trim().isNotEmpty) 'الهاتف: ${order.customerPhone.trim()}',
+      if (order.customerAddress.trim().isNotEmpty) 'العنوان: ${order.customerAddress.trim()}',
+      '--- الأصناف (${order.items.length}) ---',
+      for (final item in order.items)
+        '• ${item.displayNameWithVariant} × ${FinancialUtils.formatQuantity(item.quantity)}'
+            '${(item.note != null && item.note!.trim().isNotEmpty) ? ' (${item.note!.trim()})' : ''}',
+      'المطلوب تحصيله: ${FinancialUtils.formatAmount(due)}',
+    ];
+    return lines.join('\n');
+  }
+
+  Future<void> _copyInvoiceChecklist(BuildContext context, DriverOrder order) async {
+    await Clipboard.setData(ClipboardData(text: _buildShareableInvoiceText(order)));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('تم نسخ تفاصيل الفاتورة وقائمة التجهيز'),
+        behavior: SnackBarBehavior.floating,
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
 
   Widget _buildItemsTable(BuildContext context, DriverOrder order, OrderModifications? mods) {
     final theme = Theme.of(context);
@@ -127,15 +156,23 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                       ),
                       const SizedBox(width: 5),
                       Expanded(
-                        child: Text(
-                          item.variantLabel != null && item.variantLabel!.isNotEmpty
-                              ? '${item.productName} (${item.variantLabel})'
-                              : item.productName,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            decoration: checked ? TextDecoration.lineThrough : null,
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              item.productName,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                decoration: checked ? TextDecoration.lineThrough : null,
+                              ),
+                            ),
+                            if (item.hasVariantLabel || item.isFullSet) ...[
+                              const SizedBox(height: 3),
+                              ItemVariantBadge(item: item, compact: true),
+                            ],
+                          ],
                         ),
                       ),
                     ],
@@ -260,6 +297,11 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                         ),
                       ],
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'نسخ قائمة التجهيز والفاتورة',
+                    onPressed: () => _copyInvoiceChecklist(context, order),
+                    icon: const Icon(Icons.copy_all_rounded),
                   ),
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(),
@@ -539,8 +581,11 @@ class _InvoiceDetailSheetState extends State<InvoiceDetailSheet> {
                                     Text(
                                       'الكمية: ${FinancialUtils.formatQuantity(item.quantity)} × ${FinancialUtils.formatAmount(item.unitPrice, suffix: '')} = ${FinancialUtils.formatAmount(item.lineTotal)}',
                                     ),
-                                    if (item.variantLabel != null && item.variantLabel!.isNotEmpty)
-                                      Text('المقاس/النوع: ${item.variantLabel}', style: theme.textTheme.bodySmall),
+                                    if (item.hasVariantLabel || item.isFullSet)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4, bottom: 2),
+                                        child: ItemVariantBadge(item: item),
+                                      ),
                                     if (item.note != null && item.note!.isNotEmpty)
                                       Text('ملاحظة: ${item.note}', style: theme.textTheme.bodySmall),
                                     if (mod != null)

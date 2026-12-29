@@ -281,11 +281,9 @@ class OrderDiffService {
     final map = <String, _AggItem>{};
     for (final item in items) {
       final key = item.productId != null
-          ? 'p_${item.productId}_${item.variantId ?? 0}'
-          : 'n_${item.productName.trim().toLowerCase()}_${item.variantLabel ?? ''}';
-      final label = (item.variantLabel != null && item.variantLabel!.trim().isNotEmpty)
-          ? '${item.productName} (${item.variantLabel})'
-          : item.productName;
+          ? 'p_${item.productId}_${item.variantId ?? 0}_${item.saleMode ?? ''}'
+          : 'n_${item.productName.trim().toLowerCase()}_${item.variantBadgeText}';
+      final label = item.displayNameWithVariant;
       final existing = map[key];
       if (existing != null) {
         existing.qty += item.quantity;

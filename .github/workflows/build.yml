@@ -58,11 +58,11 @@ jobs:
 
       - name: Prepare single APK artifact
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/lamasat-driver-v2.8.1.apk
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/lamasat-driver-v2.8.2.apk
 
       - name: Upload Single APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: lamasat-driver-release-apk
-          path: build/app/outputs/flutter-apk/lamasat-driver-v2.8.1.apk
+          path: build/app/outputs/flutter-apk/lamasat-driver-v2.8.2.apk
           retention-days: 30

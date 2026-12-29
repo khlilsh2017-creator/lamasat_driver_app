@@ -89,6 +89,16 @@ class OrderItem {
 
   String get uniquePrepKey => id > 0 ? id.toString() : '${productId ?? 0}_$productName';
 
+  bool get isFullSet => (saleMode ?? '').trim().toLowerCase() == 'full_set';
+
+  bool get hasVariantLabel => (variantLabel ?? '').trim().isNotEmpty;
+
+  String get variantBadgeText =>
+      hasVariantLabel ? variantLabel!.trim() : (isFullSet ? 'طقم كامل' : '');
+
+  String get displayNameWithVariant =>
+      variantBadgeText.isNotEmpty ? '$productName — [$variantBadgeText]' : productName;
+
   factory OrderItem.fromJson(Map<String, dynamic> json) {
     final qty = parseDouble(json['quantity'] ?? json['item_quantity'], 1);
     final price = parseDouble(json['unit_price'] ?? json['item_unit_price'], 0);
